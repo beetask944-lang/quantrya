@@ -1,0 +1,292 @@
+/**
+ * Server-backed account storage.
+ *
+ * Accounts used to live only in the visitor's browser, so a user who signed up
+ * on the deployed site was invisible to everyone else (including admins) and
+ * vanished with the browser's storage. These server functions keep every
+ * account in the platform database instead, and the browser keeps a cache.
+ *
+ * Access rules (enforced here, since the database tables deny all direct access):
+ *  - anyone may register or sign in
+ *  - a signed-in caller may save their own account
+ *  - only an admin may list every account or save someone else's account
+ */
+import { createServerFn } from "@tanstack/react-start";
+import { normalizeClearSelection } from "./account-clearing";
+import { isSuperAdmin } from "./super-admin";
+import { normalizeReferralCode, referralEligible, type ReferralPayment } from "./referral-policy";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export type CloudAccount = {
+  email: string;
+  username: string;
+  role: "user" | "admin";
+  status?: string;
+  phone?: string;
+  profitTransferEnabled?: boolean;
+  profitTransferLimit?: number | null;
+  /** Everything else on the profile (name, avatar, KYC, referral, location...). */
+  [key: string]: any;
+};
+
+type Row = {
+  email: string;
+  username: string;
+  phone: string | null;
+  role: string;
+  status: string;
+  data: Record<string, any>;
+  created_at: string;
+};
+
+const SERVER_MANAGED_ACCOUNT_DATA_KEYS = ["profitTransferEnabled", "profitTransferLimit", "legacyHistoryArchive"] as const;
+
+function preserveServerManagedAccountData(next: Record<string, any>, current: Record<string, any> | null | undefined) {
+  const preserved = { ...next };
+  for (const key of SERVER_MANAGED_ACCOUNT_DATA_KEYS) {
+    if (current && Object.prototype.hasOwnProperty.call(current, key)) preserved[key] = current[key];
+    else delete preserved[key];
+  }
+  return preserved;
+}
+
+async function admin() {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  return supabaseAdmin;
+}
+
+async function hash(email: string, password: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`quantyra:${email.toLowerCase()}:${password}`);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function toAccount(row: Row): CloudAccount {
+  const profileData = { ...(row.data ?? {}) };
+  delete profileData.legacyHistoryArchive;
+  return {
+    ...profileData,
+    email: row.email,
+    username: row.username,
+    phone: row.phone ?? undefined,
+    role: row.role as "user" | "admin",
+    status: row.status,
+  } as CloudAccount;
+}
+
+/** Splits an account object into the table's columns. The password never lands in `data`. */
+function toRow(account: CloudAccount) {
+  const { password: _pw, ...rest } = account as Record<string, unknown>;
+  const profileData = rest as Record<string, any>;
+  for (const key of SERVER_MANAGED_ACCOUNT_DATA_KEYS) delete profileData[key];
+  return {
+    email: String(account.email).toLowerCase().trim(),
+    username: String(account.username).toLowerCase().trim(),
+    phone: (account.phone as string | undefined) ?? null,
+    role: account.role === "admin" ? "admin" : "user",
+    status: (account.status as string | undefined) ?? "active",
+    data: profileData,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+const onlyDigits = (s: string) => s.replace(/\D/g, "");
+
+async function sessionOwner(token: string | undefined) {
+  if (!token) return null;
+  const db = await admin();
+  const { data } = await db.from("platform_sessions").select("email, role").eq("token", token).maybeSingle();
+  if (!data) return null;
+  const { data: account } = await db.from("platform_accounts").select("role,status").eq("email", data.email).maybeSingle();
+  if (!account || account.role !== data.role || account.status === "deleted" || account.status === "disabled") return null;
+  if (data.role === "admin" && account.status !== "active") return null;
+  return data;
+}
+
+/** Registers an account centrally. Returns a session token plus the stored account. */
+export const cloudRegister = createServerFn({ method: "POST" })
+  .inputValidator((d: { account: CloudAccount; password: string }) => d)
+  .handler(async ({ data }) => {
+    const db = await admin();
+    const row = toRow(data.account);
+    const referral = normalizeReferralCode(data.account.referredBy);
+    if (referral) {
+      // Resolve the code centrally, not from the registering browser's cache.
+      const { data: referrers, error: referralError } = await db.from("platform_accounts")
+        .select("email,status,data").eq("role", "user")
+        .ilike("data->>referralCode", referral.replace(/[\\%_]/g, "\\$&"));
+      if (referralError) return { ok: false as const, error: "Could not validate referral code. Please try again." };
+      const referrer = referrers?.find(a => {
+        const profile = a.data as Record<string, unknown> | null;
+        return normalizeReferralCode(profile?.referralCode) === referral && a.status !== "deleted" && a.status !== "disabled";
+      });
+      if (!referrer) return { ok: false as const, error: "Referral code not found." };
+      const { data: payments, error: paymentError } = await db.from("platform_payments")
+        .select("email,status,data").eq("email", referrer.email).eq("status", "approved").eq("data->>type", "deposit");
+      if (paymentError) return { ok: false as const, error: "Could not validate referral code. Please try again." };
+      if (!referralEligible(referrer.email, (payments ?? []) as ReferralPayment[]))
+        return { ok: false as const, error: "Referral code unfulfilled, please use another code." };
+      const profile = referrer.data as Record<string, unknown> | null;
+      row.data.referredBy = normalizeReferralCode(profile?.referralCode);
+    } else {
+      delete row.data.referredBy;
+    }
+    const { data: cleared } = await db.from("platform_cleared_accounts").select("email").eq("email", row.email).maybeSingle();
+    if (cleared) return { ok: false as const, error: "This account was permanently cleared and cannot be restored." };
+    const phoneDigits = onlyDigits(row.phone ?? "");
+
+    const { data: existing } = await db
+      .from("platform_accounts")
+      .select("email, username, phone");
+    const all = (existing ?? []) as { email: string; username: string; phone: string | null }[];
+    if (all.some(a => a.email === row.email)) return { ok: false as const, error: "An account with that email already exists." };
+    if (all.some(a => a.username === row.username)) return { ok: false as const, error: "That username is taken." };
+    if (phoneDigits && all.some(a => onlyDigits(a.phone ?? "") === phoneDigits))
+      return { ok: false as const, error: "An account with that phone number already exists." };
+
+    const { error } = await db.from("platform_accounts").insert({
+      ...row,
+      password_hash: await hash(row.email, data.password),
+    });
+    if (error) return { ok: false as const, error: "Could not create your account. Please try again." };
+
+    const { data: session } = await db
+      .from("platform_sessions")
+      .insert({ email: row.email, role: row.role })
+      .select("token")
+      .single();
+
+    return { ok: true as const, token: (session as { token: string } | null)?.token ?? null, account: { ...data.account, referredBy: row.data.referredBy } };
+  });
+
+/** Signs in with an email, username or phone number. */
+export const cloudLogin = createServerFn({ method: "POST" })
+  .inputValidator((d: { identifier: string; password: string }) => d)
+  .handler(async ({ data }) => {
+    const db = await admin();
+    const id = data.identifier.toLowerCase().trim();
+    const idDigits = onlyDigits(id);
+    const { data: rows } = await db.from("platform_accounts").select("*");
+    const list = (rows ?? []) as (Row & { password_hash: string })[];
+    const match = list.find(
+      r => r.email === id || r.username === id || (!!idDigits && onlyDigits(r.phone ?? "") === idDigits),
+    );
+    if (!match) return { ok: false as const, error: "Invalid email or password." };
+    if (match.password_hash !== (await hash(match.email, data.password)))
+      return { ok: false as const, error: "Invalid email or password." };
+    if (match.status === "disabled" || match.status === "deleted")
+      return { ok: false as const, error: "This account is not available. Contact support." };
+
+    const { data: session } = await db
+      .from("platform_sessions")
+      .insert({ email: match.email, role: match.role })
+      .select("token")
+      .single();
+
+    return {
+      ok: true as const,
+      token: (session as { token: string } | null)?.token ?? null,
+      account: toAccount(match),
+    };
+  });
+
+/** Admin-only: every account on the platform, without passwords. */
+export const cloudListAccounts = createServerFn({ method: "POST" })
+  .inputValidator((d: { token?: string }) => d)
+  .handler(async ({ data }) => {
+    const actor = await sessionOwner(data.token);
+    if (!actor || actor.role !== "admin") return { ok: false as const, error: "Not authorised." };
+    const db = await admin();
+    const { data: rows, error } = await db.from("platform_accounts").select("*").order("created_at", { ascending: true });
+    const { data: cleared, error: clearError } = await db.from("platform_cleared_accounts").select("email");
+    if (error || clearError) return { ok: false as const, error: "Could not load accounts." };
+    return { ok: true as const, accounts: ((rows ?? []) as Row[]).map(toAccount), clearedEmails: (cleared ?? []).map(a => a.email) };
+  });
+
+/** Saves profile/KYC/status changes. Callers may save their own account; admins may save any. */
+export const cloudSaveAccount = createServerFn({ method: "POST" })
+  .inputValidator((d: { token?: string; account: CloudAccount; newPassword?: string }) => d)
+  .handler(async ({ data }) => {
+    const actor = await sessionOwner(data.token);
+    const target = String(data.account.email).toLowerCase().trim();
+    if (!actor || (actor.role !== "admin" && actor.email !== target))
+      return { ok: false as const, error: "Not authorised." };
+
+    const db = await admin();
+    const row = toRow(data.account);
+
+    // Deletion is sticky: once an account is deleted on the server, a stale
+    // "active" copy from any device can never resurrect it. Only a payload
+    // carrying an intentional restore (restoredAt newer than the tombstone)
+    // may lift the deletion.
+    const { data: current } = await db
+      .from("platform_accounts")
+      .select("status, data")
+      .eq("email", target)
+      .maybeSingle();
+    if (!current) return { ok: false as const, error: "Account no longer exists and cannot be restored." };
+    row.data = preserveServerManagedAccountData(row.data, (current as { data?: Record<string, any> }).data);
+    if (current && (current as { status: string }).status === "deleted") {
+      const tombstone = ((current as { data?: Record<string, any> }).data?.deletedAt as string | undefined) ?? "";
+      const restored = (data.account.restoredAt as string | undefined) ?? "";
+      if (!restored || restored <= tombstone) {
+        row.status = "deleted";
+        row.data = { ...row.data, deletedAt: (current as { data?: Record<string, any> }).data?.deletedAt, deletedBy: (current as { data?: Record<string, any> }).data?.deletedBy };
+      }
+    }
+
+    const patch = data.newPassword
+      ? { ...row, password_hash: await hash(target, data.newPassword) }
+      : row;
+    const { error } = await db.from("platform_accounts").update(patch).eq("email", target);
+    if (error) return { ok: false as const, error: "Could not save the account." };
+    return { ok: true as const };
+  });
+
+/** Changes the email (primary key) of an existing account. Admin or owner only. */
+export const cloudRenameAccount = createServerFn({ method: "POST" })
+  .inputValidator((d: { token?: string; fromEmail: string; account: CloudAccount }) => d)
+  .handler(async ({ data }) => {
+    const actor = await sessionOwner(data.token);
+    const from = data.fromEmail.toLowerCase().trim();
+    if (!actor || (actor.role !== "admin" && actor.email !== from))
+      return { ok: false as const, error: "Not authorised." };
+    const db = await admin();
+    const { data: current } = await db.from("platform_accounts").select("password_hash,status,data").eq("email", from).maybeSingle();
+    if (!current || current.status === "deleted") return { ok: false as const, error: "This account cannot be renamed." };
+    const row = toRow(data.account);
+    row.data = preserveServerManagedAccountData(row.data, (current as { data?: Record<string, any> }).data);
+    if (isSuperAdmin(from) && row.email !== from) return { ok: false as const, error: "The super admin account cannot be renamed." };
+    if (row.email !== from) {
+      const { error: insertError } = await db.from("platform_accounts").insert({
+        ...row,
+        password_hash: (current as { password_hash: string } | null)?.password_hash ?? "",
+      });
+      if (insertError) return { ok: false as const, error: "Could not rename this account." };
+      const { error } = await db.from("platform_accounts").delete().eq("email", from);
+      if (error) return { ok: false as const, error: "Could not rename this account." };
+    } else {
+      await db.from("platform_accounts").update(row).eq("email", from);
+    }
+    return { ok: true as const };
+  });
+
+export const cloudSignOut = createServerFn({ method: "POST" })
+  .inputValidator((d: { token?: string }) => d)
+  .handler(async ({ data }) => {
+    if (!data.token) return { ok: true as const };
+    const db = await admin();
+    await db.from("platform_sessions").delete().eq("token", data.token);
+    return { ok: true as const };
+  });
+
+export const cloudClearDeletedAccounts = createServerFn({ method: "POST" })
+  .inputValidator((d: { token?: string; emails: string[] }) => ({ ...d, emails: normalizeClearSelection(d.emails) }))
+  .handler(async ({ data }) => {
+    const actor = await sessionOwner(data.token);
+    if (!actor || actor.role !== "admin" || !data.token) return { ok: false as const, error: "Not authorised." };
+    const db = await admin();
+    const { data: result, error } = await db.rpc("admin_clear_deleted_accounts", { _token: data.token, _emails: data.emails });
+    if (error) return { ok: false as const, error: "Only deleted user accounts can be cleared. Refresh the list and try again." };
+    return { ok: true as const, emails: (result as { emails: string[] }).emails };
+  });

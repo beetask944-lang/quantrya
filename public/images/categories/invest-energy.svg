@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="750" viewBox="0 0 1200 750" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="140" y1="50" x2="1050" y2="700" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#102B43"/>
+      <stop offset=".56" stop-color="#24536A"/>
+      <stop offset="1" stop-color="#D58B46"/>
+    </linearGradient>
+    <linearGradient id="sunset" x1="680" y1="270" x2="900" y2="620" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F6C67A" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#D8874C" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="265" y1="330" x2="570" y2="650" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#456C7C"/>
+      <stop offset="1" stop-color="#142C3B"/>
+    </linearGradient>
+    <linearGradient id="ground" x1="600" y1="525" x2="600" y2="750" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#203746"/>
+      <stop offset="1" stop-color="#101E2B"/>
+    </linearGradient>
+    <radialGradient id="flare" cx="0" cy="0" r="1" gradientTransform="matrix(0 164 -164 0 920 376)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFD989" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#F3A14F" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1200v750H0z"/>
+  <path fill="url(#sunset)" d="M560 0h640v750H560z"/>
+  <circle cx="920" cy="370" r="164" fill="url(#flare)"/>
+  <circle cx="920" cy="370" r="56" fill="#F7C476" fill-opacity=".72"/>
+  <path fill="#315263" d="M0 486c120-38 216-34 330 0 130 40 242 28 360-4 123-33 237-32 510 16v252H0z"/>
+  <path fill="url(#ground)" d="M0 565c205-51 386-20 558 17 197 42 356 20 642-29v197H0z"/>
+  <path stroke="#85A6A9" stroke-opacity=".22" stroke-width="2" d="M0 620h1200M0 680h1200"/>
+  <g stroke="url(#steel)" stroke-linecap="round" stroke-linejoin="round" stroke-width="29">
+    <path d="m272 628 143-310 144 310M321 522h188M355 448h121M390 373h51"/>
+    <path d="M414 318v-91M414 227 316 184M414 227l107-42M315 184l-48 38M521 185l46 36"/>
+    <path d="m414 227-99-43M414 227l107-42M312 185 260 152M521 185l54-32"/>
+    <path d="M330 627h168M358 552h118M382 478h70"/>
+  </g>
+  <path fill="#19313E" d="M136 630h383v25H136z"/>
+  <g fill="#183342" stroke="#71909A" stroke-width="7">
+    <path d="M675 590h102v120H675z"/>
+    <path d="M802 552h117v158H802z"/>
+    <path d="M944 605h111v105H944z"/>
+  </g>
+  <g fill="#D9A762">
+    <path d="M689 590h74v11h-74zM817 552h87v11h-87zM958 605h83v11h-83z"/>
+  </g>
+  <path stroke="#F2B864" stroke-opacity=".62" stroke-width="4" d="M660 568c52-23 96-20 142-5s93 12 141-13 94-30 143-19"/>
+  <path fill="#E9B56B" fill-opacity=".75" d="m1041 531 14 2-17 18-3-13z"/>
+  <path fill="#F8D38E" fill-opacity=".16" d="M0 0h1200v750H0z"/>
+</svg>

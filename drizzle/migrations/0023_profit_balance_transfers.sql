@@ -1,0 +1,702 @@
+CREATE TABLE IF NOT EXISTS public.platform_profit_transfers (
+  id bigserial PRIMARY KEY,
+  email text NOT NULL,
+  amount numeric(20,2) NOT NULL CHECK (amount > 0),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  request_ref uuid NOT NULL,
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  reviewed_at timestamptz,
+  reviewed_by text,
+  UNIQUE (email, request_ref)
+);
+
+CREATE INDEX IF NOT EXISTS platform_profit_transfers_status_requested_idx
+  ON public.platform_profit_transfers(status, requested_at DESC);
+CREATE INDEX IF NOT EXISTS platform_profit_transfers_email_requested_idx
+  ON public.platform_profit_transfers(email, requested_at DESC);
+
+ALTER TABLE public.platform_profit_transfers ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.platform_profit_transfers FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.platform_profit_transfers TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.platform_profit_transfers_id_seq TO service_role;
+
+CREATE OR REPLACE FUNCTION public.apply_earnings_change(
+  _email text, _delta numeric, _kind text, _ref text
+) RETURNS numeric
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  owner_email text := lower(trim(_email));
+  current_amount numeric;
+  next_amount numeric;
+BEGIN
+  IF owner_email IS NULL OR owner_email = ''
+     OR _delta IS NULL OR _delta = 0
+     OR _delta::text IN ('NaN', 'Infinity', '-Infinity')
+     OR _kind IS NULL OR trim(_kind) = ''
+     OR _ref IS NULL OR trim(_ref) = '' THEN
+    RAISE EXCEPTION 'INVALID_AMOUNT';
+  END IF;
+
+  INSERT INTO public.platform_earnings(email)
+  VALUES (owner_email)
+  ON CONFLICT (email) DO NOTHING;
+
+  SELECT amount INTO current_amount
+  FROM public.platform_earnings
+  WHERE email = owner_email
+  FOR UPDATE;
+
+  IF EXISTS (
+    SELECT 1 FROM public.platform_earnings_ledger
+    WHERE email = owner_email AND ref = _ref
+  ) THEN
+    RETURN current_amount;
+  END IF;
+
+  next_amount := round(current_amount + _delta, 2);
+  IF next_amount < 0 THEN
+    RAISE EXCEPTION 'INSUFFICIENT_PROFIT_BALANCE';
+  END IF;
+
+  UPDATE public.platform_earnings
+  SET amount = next_amount, updated_at = now()
+  WHERE email = owner_email;
+
+  INSERT INTO public.platform_earnings_ledger(email, delta, amount_after, kind, ref)
+  VALUES (owner_email, next_amount - current_amount, next_amount, _kind, _ref);
+
+  RETURN next_amount;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.request_profit_transfer(
+  _token uuid, _amount numeric, _ref uuid
+) RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  owner_email text;
+  current_amount numeric;
+  reserved_amount numeric;
+  transfer_row public.platform_profit_transfers%ROWTYPE;
+  normalized_amount numeric;
+BEGIN
+  SELECT a.email INTO owner_email
+  FROM public.platform_sessions s
+  JOIN public.platform_accounts a ON a.email = s.email AND a.role = s.role
+  WHERE s.token = _token AND s.role = 'user' AND a.status = 'active';
+
+  IF owner_email IS NULL THEN
+    RAISE EXCEPTION 'NOT_AUTHORISED';
+  END IF;
+  IF _amount IS NULL OR _amount::text IN ('NaN', 'Infinity', '-Infinity')
+     OR _amount <= 0 OR _ref IS NULL THEN
+    RAISE EXCEPTION 'INVALID_AMOUNT';
+  END IF;
+  normalized_amount := round(_amount, 2);
+  IF normalized_amount <= 0 THEN
+    RAISE EXCEPTION 'INVALID_AMOUNT';
+  END IF;
+
+  INSERT INTO public.platform_earnings(email)
+  VALUES (owner_email)
+  ON CONFLICT (email) DO NOTHING;
+
+  SELECT amount INTO current_amount
+  FROM public.platform_earnings
+  WHERE email = owner_email
+  FOR UPDATE;
+
+  SELECT * INTO transfer_row
+  FROM public.platform_profit_transfers
+  WHERE email = owner_email AND request_ref = _ref;
+  IF FOUND THEN
+    RETURN jsonb_build_object(
+      'id', transfer_row.id,
+      'amount', transfer_row.amount,
+      'status', transfer_row.status,
+      'requestedAt', transfer_row.requested_at
+    );
+  END IF;
+
+  SELECT coalesce(sum(amount), 0) INTO reserved_amount
+  FROM public.platform_profit_transfers
+  WHERE email = owner_email AND status = 'pending';
+  IF current_amount - reserved_amount < normalized_amount THEN
+    RAISE EXCEPTION 'INSUFFICIENT_PROFIT_BALANCE';
+  END IF;
+
+  INSERT INTO public.platform_profit_transfers(email, amount, request_ref)
+  VALUES (owner_email, normalized_amount, _ref)
+  RETURNING * INTO transfer_row;
+
+  RETURN jsonb_build_object(
+    'id', transfer_row.id,
+    'amount', transfer_row.amount,
+    'status', transfer_row.status,
+    'requestedAt', transfer_row.requested_at
+  );
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_review_profit_transfer(
+  _token uuid, _id bigint, _approved boolean
+) RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  actor_email text;
+  transfer_row public.platform_profit_transfers%ROWTYPE;
+  current_amount numeric;
+  wallet_amount numeric;
+BEGIN
+  IF _id IS NULL OR _id <= 0 OR _approved IS NULL THEN
+    RAISE EXCEPTION 'INVALID_TRANSFER';
+  END IF;
+  SELECT a.email INTO actor_email
+  FROM public.platform_sessions s
+  JOIN public.platform_accounts a ON a.email = s.email AND a.role = s.role
+  WHERE s.token = _token AND s.role = 'admin' AND a.status = 'active';
+  IF actor_email IS NULL THEN
+    RAISE EXCEPTION 'NOT_AUTHORISED';
+  END IF;
+
+  SELECT * INTO transfer_row
+  FROM public.platform_profit_transfers
+  WHERE id = _id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'PROFIT_TRANSFER_NOT_FOUND';
+  END IF;
+  IF transfer_row.status <> 'pending' THEN
+    RETURN jsonb_build_object(
+      'result', transfer_row.status,
+      'alreadyProcessed', true,
+      'amount', transfer_row.amount
+    );
+  END IF;
+
+  IF _approved THEN
+    SELECT amount INTO current_amount
+    FROM public.platform_earnings
+    WHERE email = transfer_row.email
+    FOR UPDATE;
+    IF NOT FOUND OR current_amount < transfer_row.amount THEN
+      RAISE EXCEPTION 'INSUFFICIENT_PROFIT_BALANCE';
+    END IF;
+
+    PERFORM public.apply_earnings_change(
+      transfer_row.email,
+      -transfer_row.amount,
+      'profit-transfer',
+      'profit-transfer:' || transfer_row.id
+    );
+    wallet_amount := public.apply_balance_change(
+      transfer_row.email,
+      transfer_row.amount,
+      'profit-transfer',
+      'profit-transfer:' || transfer_row.id
+    );
+    UPDATE public.platform_profit_transfers
+    SET status = 'approved', reviewed_at = now(), reviewed_by = actor_email
+    WHERE id = transfer_row.id;
+  ELSE
+    UPDATE public.platform_profit_transfers
+    SET status = 'rejected', reviewed_at = now(), reviewed_by = actor_email
+    WHERE id = transfer_row.id;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'result', CASE WHEN _approved THEN 'approved' ELSE 'rejected' END,
+    'amount', transfer_row.amount,
+    'walletBalance', wallet_amount
+  );
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_adjust_earnings(
+  _token uuid, _email text, _delta numeric, _ref text
+) RETURNS numeric
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  actor_email text;
+  owner_email text := lower(trim(_email));
+  current_amount numeric;
+  next_amount numeric;
+  reserved_amount numeric;
+  applied_delta numeric;
+  scoped_ref text;
+BEGIN
+  SELECT a.email INTO actor_email
+  FROM public.platform_sessions s
+  JOIN public.platform_accounts a ON a.email = s.email AND a.role = s.role
+  WHERE s.token = _token AND s.role = 'admin' AND a.status = 'active';
+
+  IF actor_email IS NULL THEN
+    RAISE EXCEPTION 'NOT_AUTHORISED';
+  END IF;
+  IF owner_email IS NULL OR owner_email = ''
+     OR _delta IS NULL OR _delta = 0
+     OR _delta::text IN ('NaN', 'Infinity', '-Infinity')
+     OR _ref IS NULL OR trim(_ref) = '' THEN
+    RAISE EXCEPTION 'INVALID_AMOUNT';
+  END IF;
+
+  scoped_ref := owner_email || ':' || _ref;
+  INSERT INTO public.platform_earnings(email)
+  VALUES (owner_email)
+  ON CONFLICT (email) DO NOTHING;
+
+  SELECT amount INTO current_amount
+  FROM public.platform_earnings
+  WHERE email = owner_email
+  FOR UPDATE;
+
+  IF EXISTS (
+    SELECT 1 FROM public.platform_earnings_ledger
+    WHERE email = owner_email AND ref = scoped_ref
+  ) THEN
+    RETURN current_amount;
+  END IF;
+
+  SELECT coalesce(sum(amount), 0) INTO reserved_amount
+  FROM public.platform_profit_transfers
+  WHERE email = owner_email AND status = 'pending';
+
+  next_amount := greatest(reserved_amount, round(current_amount + _delta, 2));
+  applied_delta := next_amount - current_amount;
+
+  UPDATE public.platform_earnings
+  SET amount = next_amount, updated_at = now()
+  WHERE email = owner_email;
+
+  INSERT INTO public.platform_earnings_ledger(email, delta, amount_after, kind, ref)
+  VALUES (owner_email, applied_delta, next_amount, 'admin-adjustment', scoped_ref);
+
+  RETURN next_amount;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.investment_action(
+  _email text,
+  _id bigint,
+  _action text,
+  _data jsonb DEFAULT '{}'::jsonb,
+  _price numeric DEFAULT NULL
+) RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  p public.platform_investments%ROWTYPE;
+  t public.platform_trades%ROWTYPE;
+  amount numeric;
+  profit numeric;
+  outcome_profit numeric;
+  available numeric;
+  remaining_profit numeric;
+  credit numeric;
+  e text := lower(trim(_email));
+  elapsed_days numeric;
+BEGIN
+  IF _action = 'adopt-trade' THEN
+    SELECT * INTO t
+    FROM public.platform_trades
+    WHERE email = e AND data->>'id' = _id::text
+    FOR UPDATE;
+    IF NOT FOUND OR t.data->>'status' <> 'open' OR t.data->'position' IS NULL THEN
+      RAISE EXCEPTION 'INVESTMENT_NOT_FOUND';
+    END IF;
+    INSERT INTO public.platform_investments(id, email, data, status, opened_at, ends_at)
+    VALUES (
+      _id,
+      e,
+      (t.data->'position') || jsonb_build_object(
+        'id', _id,
+        'legacyTradeId', _id,
+        'profitOverride', t.data->'profitOverride',
+        'pendingProfitOverride', t.data->'pendingProfitOverride'
+      ),
+      'active',
+      coalesce((t.data->'position'->>'openedAt')::timestamptz, now()),
+      NULL
+    )
+    ON CONFLICT(id) DO NOTHING;
+    IF NOT EXISTS (SELECT 1 FROM public.platform_investments WHERE id = _id AND email = e) THEN
+      RAISE EXCEPTION 'INVESTMENT_NOT_FOUND';
+    END IF;
+    RETURN jsonb_build_object('result', 'adopted');
+  END IF;
+
+  IF _action = 'submit' THEN
+    amount := (_data->>'amount')::numeric;
+    IF amount IS NULL OR amount <= 0
+      OR (_data->>'earnKind' IS NULL AND amount < 50)
+      OR coalesce((_data->>'entry')::numeric, 0) <= 0 THEN
+      RAISE EXCEPTION 'INVALID_INVESTMENT';
+    END IF;
+    INSERT INTO public.platform_investments(id, email, data)
+    VALUES (_id, e, _data)
+    ON CONFLICT DO NOTHING;
+    IF NOT FOUND THEN
+      IF NOT EXISTS (SELECT 1 FROM public.platform_investments WHERE id = _id AND email = e) THEN
+        RAISE EXCEPTION 'INVESTMENT_NOT_FOUND';
+      END IF;
+      RETURN jsonb_build_object('result', 'exists');
+    END IF;
+    PERFORM public.apply_balance_change(e, -amount, 'investment', 'investment:open:' || _id);
+    RETURN jsonb_build_object('result', 'submitted');
+  END IF;
+
+  SELECT * INTO p
+  FROM public.platform_investments
+  WHERE id = _id AND email = e
+  FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'INVESTMENT_NOT_FOUND'; END IF;
+  amount := (p.data->>'amount')::numeric;
+
+  IF _action = 'approve' AND p.status = 'pending' THEN
+    UPDATE public.platform_investments SET status = 'active', opened_at = now(), ends_at = NULL
+    WHERE id = _id AND email = e;
+    RETURN jsonb_build_object('result', 'approved');
+  ELSIF _action = 'reject' AND p.status = 'pending' THEN
+    PERFORM public.apply_balance_change(e, amount, 'investment-refund', 'investment:refund:' || _id);
+    UPDATE public.platform_investments SET status = 'rejected' WHERE id = _id AND email = e;
+    RETURN jsonb_build_object('result', 'rejected');
+  ELSIF _action = 'adjust' AND p.status = 'active' THEN
+    UPDATE public.platform_investments SET profit_adjustment = (_data->>'profit')::numeric
+    WHERE id = _id AND email = e;
+    RETURN jsonb_build_object('result', 'updated');
+  ELSIF _action = 'set-outcome' AND p.status = 'active' THEN
+    IF _data->>'profit' IS NULL
+      OR _data->>'profit' IN ('NaN', 'Infinity', '-Infinity')
+      OR abs((_data->>'profit')::numeric) > 1000000000000
+      OR coalesce(_data->>'profitTiming', 'now') NOT IN ('now', 'close') THEN
+      RAISE EXCEPTION 'INVALID_AMOUNT';
+    END IF;
+    outcome_profit := round((_data->>'profit')::numeric, 2);
+    IF amount + outcome_profit < p.collected THEN
+      RAISE EXCEPTION 'OUTCOME_BELOW_COLLECTED';
+    END IF;
+    IF coalesce(_data->>'profitTiming', 'now') = 'close' THEN
+      UPDATE public.platform_investments
+      SET data = (data - 'profitOverride') || jsonb_build_object(
+        'profitOverride', NULL,
+        'pendingProfitOverride', outcome_profit
+      ), profit_adjustment = 0
+      WHERE id = _id AND email = e;
+      IF p.data->>'legacyTradeId' IS NOT NULL THEN
+        UPDATE public.platform_trades
+        SET data = (data - 'profitOverride') || jsonb_build_object(
+          'profitOverride', NULL,
+          'pendingProfitOverride', outcome_profit
+        )
+        WHERE email = e AND data->>'id' = p.data->>'legacyTradeId';
+      END IF;
+    ELSE
+      UPDATE public.platform_investments
+      SET data = (data - 'pendingProfitOverride') || jsonb_build_object('profitOverride', outcome_profit),
+          profit_adjustment = 0
+      WHERE id = _id AND email = e;
+      IF p.data->>'legacyTradeId' IS NOT NULL THEN
+        UPDATE public.platform_trades
+        SET data = (data - 'pendingProfitOverride') || jsonb_build_object(
+          'profitOverride', outcome_profit,
+          'pnl', outcome_profit
+        )
+        WHERE email = e AND data->>'id' = p.data->>'legacyTradeId';
+      END IF;
+    END IF;
+    RETURN jsonb_build_object('result', 'updated', 'profit', outcome_profit);
+  ELSIF _action = 'reject-close' AND p.close_status = 'pending' AND p.status = 'active' THEN
+    UPDATE public.platform_investments SET close_status = 'rejected' WHERE id = _id AND email = e;
+    RETURN jsonb_build_object('result', 'rejected');
+  ELSIF _action = 'approve-collect' AND p.status = 'active'
+    AND p.collect_status = 'pending' AND p.pending_collect > 0 THEN
+    PERFORM public.apply_earnings_change(
+      e, p.pending_collect, 'investment-profit',
+      'investment:profit:' || _id || ':' || p.collect_request_id
+    );
+    UPDATE public.platform_investments
+    SET collected = collected + pending_collect, pending_collect = 0, collect_status = 'approved'
+    WHERE id = _id AND email = e;
+    RETURN jsonb_build_object('result', 'approved', 'credit', p.pending_collect);
+  ELSIF _action = 'reject-collect' AND p.status = 'active' AND p.collect_status = 'pending' THEN
+    UPDATE public.platform_investments SET pending_collect = 0, collect_status = 'rejected'
+    WHERE id = _id AND email = e;
+    RETURN jsonb_build_object('result', 'rejected');
+  ELSIF _action IN ('approve-collect', 'reject-collect')
+    AND p.collect_status IN ('approved', 'rejected') AND p.pending_collect = 0 THEN
+    RETURN jsonb_build_object('result', p.collect_status, 'alreadyProcessed', true, 'credit', 0);
+  ELSIF _action = 'approve-close' AND p.status = 'closed' THEN
+    RETURN jsonb_build_object('result', 'approved', 'alreadyProcessed', true, 'credit', 0);
+  END IF;
+
+  IF p.status <> 'active' THEN RAISE EXCEPTION 'INVESTMENT_NOT_ACTIVE'; END IF;
+  IF _action IN ('request-close', 'close') THEN
+    UPDATE public.platform_investments SET close_status = 'pending' WHERE id = _id AND email = e;
+    RETURN jsonb_build_object('result', 'submitted');
+  END IF;
+  IF _action = 'collect' AND (p.collect_status = 'pending' OR p.pending_collect > 0) THEN
+    RETURN jsonb_build_object('result', 'submitted', 'alreadyPending', true, 'pendingAmount', p.pending_collect);
+  END IF;
+  IF _action = 'collect' AND p.close_status = 'pending' THEN RAISE EXCEPTION 'CLOSE_PENDING'; END IF;
+
+  IF _action = 'approve-close' AND p.data->>'pendingProfitOverride' IS NOT NULL THEN
+    profit := round((p.data->>'pendingProfitOverride')::numeric, 2);
+  ELSIF p.data->>'earnKind' IN ('staking', 'mining') THEN
+    elapsed_days := greatest(0, extract(epoch FROM (least(now(), p.ends_at) - p.opened_at)) / 86400);
+    profit := round(coalesce(
+      (p.data->>'profitOverride')::numeric,
+      amount * coalesce((p.data->>'dailyRate')::numeric, 0) / 100 * elapsed_days + p.profit_adjustment
+    ), 2);
+  ELSE
+    IF _price IS NULL OR _price <= 0 THEN RAISE EXCEPTION 'QUOTE_UNAVAILABLE'; END IF;
+    profit := round(coalesce(
+      (p.data->>'profitOverride')::numeric,
+      ((_price - (p.data->>'entry')::numeric) / (p.data->>'entry')::numeric)
+        * amount * (CASE WHEN p.data->>'side' = 'SELL' THEN -1 ELSE 1 END)
+    ) + p.profit_adjustment, 2);
+    IF p.data->>'legacyTradeId' IS NOT NULL THEN
+      profit := round(coalesce((
+        SELECT coalesce(data->>'profitOverride', data->>'pnl')::numeric
+        FROM public.platform_trades
+        WHERE email = e AND data->>'id' = p.data->>'legacyTradeId'
+        LIMIT 1
+      ), profit), 2);
+    END IF;
+  END IF;
+
+  available := greatest(0, profit - p.collected);
+  IF _action = 'collect' THEN
+    IF available <= 0 THEN RAISE EXCEPTION 'NO_AVAILABLE_PROFIT'; END IF;
+    UPDATE public.platform_investments
+    SET pending_collect = available, collect_status = 'pending', collect_request_id = gen_random_uuid()
+    WHERE id = _id AND email = e;
+    RETURN jsonb_build_object('result', 'submitted', 'pendingAmount', available);
+  ELSIF _action = 'approve-close' AND p.close_status = 'pending' THEN
+    remaining_profit := profit - p.collected;
+    credit := greatest(0, amount + least(0, remaining_profit));
+    IF remaining_profit > 0 THEN
+      PERFORM public.apply_earnings_change(
+        e, remaining_profit, 'investment-profit', 'investment:close-profit:' || _id
+      );
+    END IF;
+    PERFORM public.apply_balance_change(e, credit, 'investment-close', 'investment:close:' || _id);
+    UPDATE public.platform_investments
+    SET status = 'closed',
+        close_status = 'approved',
+        pending_collect = 0,
+        collect_status = CASE WHEN p.pending_collect > 0 THEN 'approved' ELSE collect_status END,
+        collected = collected + p.pending_collect,
+        data = (data - 'pendingProfitOverride') || jsonb_build_object('finalProfit', profit, 'profitOverride', profit)
+    WHERE id = _id AND email = e;
+    IF p.data->>'legacyTradeId' IS NOT NULL THEN
+      UPDATE public.platform_trades
+      SET data = (data - 'pendingProfitOverride') || jsonb_build_object(
+        'status', 'closed',
+        'pnl', profit,
+        'profitOverride', profit
+      )
+      WHERE email = e AND data->>'id' = p.data->>'legacyTradeId';
+    ELSE
+      INSERT INTO public.platform_trades(email, data)
+      VALUES (
+        e,
+        jsonb_build_object(
+          'id', _id,
+          'user', e,
+          'email', e,
+          'symbol', p.data->>'sym',
+          'side', p.data->>'side',
+          'qty', amount / (p.data->>'entry')::numeric,
+          'price', (p.data->>'entry')::numeric,
+          'pnl', profit,
+          'status', 'closed',
+          'createdAt', now(),
+          'segment', coalesce(p.data->>'earnKind', p.data->>'cls'),
+          'profitOverride', profit
+        )
+      );
+    END IF;
+    RETURN jsonb_build_object('result', 'approved', 'credit', credit, 'profitCredit', greatest(0, remaining_profit));
+  END IF;
+  RAISE EXCEPTION 'INVALID_ACTION';
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_patch_legacy_trade(
+  _token uuid,
+  _email text,
+  _id bigint,
+  _patch jsonb
+) RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  actor text;
+  t public.platform_trades%ROWTYPE;
+  e text := lower(trim(_email));
+  next_data jsonb;
+  amount numeric;
+  realized_profit numeric;
+  scheduled_profit numeric;
+BEGIN
+  SELECT a.email INTO actor
+  FROM public.platform_sessions s
+  JOIN public.platform_accounts a ON a.email = s.email AND a.role = s.role
+  WHERE s.token = _token AND s.role = 'admin' AND a.status = 'active';
+  IF actor IS NULL THEN RAISE EXCEPTION 'NOT_AUTHORISED'; END IF;
+  SELECT * INTO t
+  FROM public.platform_trades
+  WHERE email = e AND data->>'id' = _id::text
+  FOR UPDATE;
+  IF NOT FOUND OR t.data->>'status' = 'deleted' THEN RAISE EXCEPTION 'TRADE_NOT_FOUND'; END IF;
+  next_data := t.data || _patch;
+  amount := coalesce(
+    (t.data->'position'->>'amount')::numeric,
+    (t.data->>'qty')::numeric * (t.data->>'price')::numeric,
+    0
+  );
+  IF _patch->>'pendingProfitOverride' IS NOT NULL THEN
+    next_data := next_data - 'profitOverride';
+  END IF;
+  IF _patch->>'status' = 'closed'
+    AND t.data->>'pendingProfitOverride' IS NOT NULL
+    AND _patch->>'profitOverride' IS NULL THEN
+    scheduled_profit := (t.data->>'pendingProfitOverride')::numeric;
+    next_data := (next_data - 'pendingProfitOverride')
+      || jsonb_build_object('pnl', scheduled_profit, 'profitOverride', scheduled_profit);
+  END IF;
+  IF _patch->>'status' = 'cancelled' AND t.data->>'status' = 'pending' THEN
+    PERFORM public.apply_balance_change(e, amount, 'trade-refund', 'trade:refund:' || t.id);
+  ELSIF _patch->>'status' = 'closed' AND t.data->>'status' = 'open' THEN
+    IF EXISTS (SELECT 1 FROM public.platform_investments WHERE id = _id AND email = e) THEN
+      RAISE EXCEPTION 'USE_CLOSURE_APPROVAL';
+    END IF;
+    realized_profit := coalesce(
+      (next_data->>'profitOverride')::numeric,
+      (next_data->>'pnl')::numeric,
+      0
+    );
+    IF realized_profit > 0 THEN
+      PERFORM public.apply_earnings_change(
+        e, realized_profit, 'trade-profit', 'trade:profit:' || t.id
+      );
+    END IF;
+    PERFORM public.apply_balance_change(
+      e,
+      greatest(0, amount + least(0, realized_profit)),
+      'trade-close',
+      'trade:close:' || t.id
+    );
+  END IF;
+  UPDATE public.platform_trades SET data = next_data WHERE id = t.id AND email = e;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.decide_holding_sale(
+  _token uuid, _id bigint, _approved boolean
+) RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  actor text;
+  p public.platform_investments%ROWTYPE;
+  proceeds numeric;
+  sale_cost numeric;
+  sale_profit numeric;
+  capital_return numeric;
+BEGIN
+  SELECT a.email INTO actor
+  FROM public.platform_sessions s
+  JOIN public.platform_accounts a ON a.email = s.email AND a.role = s.role
+  WHERE s.token = _token AND s.role = 'admin' AND a.status = 'active';
+  IF actor IS NULL THEN RAISE EXCEPTION 'NOT_AUTHORISED'; END IF;
+
+  SELECT * INTO p FROM public.platform_investments WHERE id = _id FOR UPDATE;
+  IF NOT FOUND OR p.data->>'earnKind' <> 'asset-sale' THEN RAISE EXCEPTION 'SALE_NOT_FOUND'; END IF;
+  IF p.status IN ('closed', 'rejected') THEN
+    RETURN jsonb_build_object('result', p.close_status, 'alreadyProcessed', true, 'credit', 0);
+  END IF;
+  IF p.status <> 'active' OR p.close_status <> 'pending' THEN RAISE EXCEPTION 'SALE_NOT_PENDING'; END IF;
+
+  proceeds := (p.data->>'amount')::numeric;
+  sale_cost := coalesce((p.data->>'saleCost')::numeric, 0);
+  sale_profit := coalesce((p.data->>'saleProfit')::numeric, proceeds - sale_cost);
+  IF _approved THEN
+    capital_return := greatest(0, sale_cost + least(0, sale_profit));
+    IF sale_profit > 0 THEN
+      PERFORM public.apply_earnings_change(
+        p.email, sale_profit, 'asset-sale-profit', 'sale:profit:' || _id
+      );
+    END IF;
+    PERFORM public.apply_balance_change(p.email, capital_return, 'trade-close', 'sale:close:' || _id);
+    UPDATE public.platform_investments
+    SET status = 'closed', close_status = 'approved', data = data || jsonb_build_object('finalProfit', sale_profit)
+    WHERE id = _id AND email = p.email;
+    INSERT INTO public.platform_trades(email, data)
+    VALUES (
+      p.email,
+      jsonb_build_object(
+        'id', _id, 'email', p.email, 'user', p.email,
+        'symbol', p.data->>'sym', 'side', 'SELL',
+        'qty', p.data->'saleUnits', 'price', p.data->'salePrice',
+        'pnl', sale_profit, 'status', 'closed', 'createdAt', now(),
+        'segment', p.data->>'cls'
+      )
+    );
+    RETURN jsonb_build_object(
+      'result', 'approved',
+      'credit', capital_return,
+      'profitCredit', greatest(0, sale_profit)
+    );
+  END IF;
+
+  INSERT INTO public.platform_holdings(email, sym, name, units, cost_usd)
+  VALUES (
+    p.email, p.data->>'sym', p.data->>'name',
+    (p.data->>'saleUnits')::numeric, sale_cost
+  )
+  ON CONFLICT(email, sym) DO UPDATE
+  SET units = platform_holdings.units + excluded.units,
+      cost_usd = platform_holdings.cost_usd + excluded.cost_usd,
+      updated_at = now();
+  UPDATE public.platform_investments
+  SET status = 'rejected', close_status = 'rejected'
+  WHERE id = _id AND email = p.email;
+  RETURN jsonb_build_object('result', 'rejected', 'credit', 0);
+END
+$$;
+
+REVOKE ALL ON FUNCTION public.apply_earnings_change(text, numeric, text, text),
+  public.request_profit_transfer(uuid, numeric, uuid),
+  public.admin_review_profit_transfer(uuid, bigint, boolean),
+  public.admin_adjust_earnings(uuid, text, numeric, text),
+  public.investment_action(text, bigint, text, jsonb, numeric),
+  public.admin_patch_legacy_trade(uuid, text, bigint, jsonb),
+  public.decide_holding_sale(uuid, bigint, boolean)
+FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.apply_earnings_change(text, numeric, text, text),
+  public.request_profit_transfer(uuid, numeric, uuid),
+  public.admin_review_profit_transfer(uuid, bigint, boolean),
+  public.admin_adjust_earnings(uuid, text, numeric, text),
+  public.investment_action(text, bigint, text, jsonb, numeric),
+  public.admin_patch_legacy_trade(uuid, text, bigint, jsonb),
+  public.decide_holding_sale(uuid, bigint, boolean)
+TO service_role;

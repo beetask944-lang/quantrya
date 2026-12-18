@@ -1,0 +1,3 @@
+- Language order: saved choice > device language > English; provider sets html lang/dir (ar = rtl).
+- After adding UI copy run `node scripts/i18n-extract.mjs` then `node scripts/i18n-translate.mjs <lang>` (fills only missing keys).
+- Mark user content and brand names with translate="no".

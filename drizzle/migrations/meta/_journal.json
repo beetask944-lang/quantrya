@@ -1,0 +1,153 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1791208646018,
+      "tag": "0000_central_balances",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1793266203685,
+      "tag": "0001_create_platform_holdings_and_trades",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793270584759,
+      "tag": "0002_investment_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793270990041,
+      "tag": "0003_investment_history_settlement",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793272544651,
+      "tag": "0004_admin_delete_trade_tombstones",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793437675257,
+      "tag": "0005_persistent_support_chat",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793636600268,
+      "tag": "0006_pending_profit_and_closure_payouts",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1793764211954,
+      "tag": "0007_central_reward_collection",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1793854646053,
+      "tag": "0008_admin_continue_closed_investments",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794294137096,
+      "tag": "0009_permanent_account_clearing",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795224117171,
+      "tag": "0010_approval_only_collection_and_owner_settlement",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795316863008,
+      "tag": "0011_legacy_trade_approval_settlement",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795407079702,
+      "tag": "0012_pending_holding_sale_approval",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795923990106,
+      "tag": "0013_chat_message_read_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796345463617,
+      "tag": "0014_product_catalog_deletion",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796373112524,
+      "tag": "0015_open_ended_investment_activities",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796373209198,
+      "tag": "0016_approval_only_asset_exchanges",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796376157708,
+      "tag": "0017_super_admin_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796377721125,
+      "tag": "0018_owner_scoped_trade_deletion",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797042505743,
+      "tag": "0019_owner_scoped_loan_applications",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797043641988,
+      "tag": "0020_available_funds_withdrawal_requests",
+      "breakpoints": true
+    }
+  ]
+}

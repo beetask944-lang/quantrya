@@ -1,0 +1,1 @@
+- LoanPanel uses reference tiers from loan-plans and owner-scoped loan applications; admin review updates statuses only, never wallets. Why: applications, eligibility and disbursement remain separate from financial settlement.
