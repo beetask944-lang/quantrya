@@ -516,6 +516,21 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_update_user_account: {
+        Args: {
+          _new_email: string
+          _new_password: string | null
+          _new_phone: string
+          _new_username: string
+          _target_email: string
+          _token: string
+        }
+        Returns: Json
+      }
+      get_own_financial_snapshot: {
+        Args: { _token: string }
+        Returns: Json
+      }
       admin_clear_deleted_accounts: {
         Args: { _emails: string[]; _token: string }
         Returns: Json

@@ -211,19 +211,8 @@ const seed: Store = {
     { id: 2, name: "Grace Finance", email: "grace.f@quantyra.com", role: "finance", status: "active", lastLogin: "2026-06-25 18:44" },
     { id: 3, name: "Sam Support", email: "sam.s@quantyra.com", role: "support", status: "active", lastLogin: "2026-06-26 08:01" },
   ],
-  payments: [
-    { id: 101, user: "Brian Otieno", email: "brian.o@demo.com", type: "deposit", amount: 5000, method: "Crypto", reference: "RKL3F8X9", status: "pending", createdAt: "2026-06-26 08:21" },
-    { id: 102, user: "Esther Njeri", email: "esther.n@demo.com", type: "deposit", amount: 12000, method: "Crypto", reference: "RKM4G2Y1", status: "pending", createdAt: "2026-06-26 08:40" },
-    { id: 103, user: "David Kiprop", email: "david.k@demo.com", type: "withdrawal", amount: 800, method: "Bank", reference: "WD-44021", status: "pending", createdAt: "2026-06-26 09:02" },
-    { id: 104, user: "Cynthia Wairimu", email: "cynthia.w@demo.com", type: "withdrawal", amount: 25000, method: "Crypto", reference: "WD-44022", status: "pending", createdAt: "2026-06-26 09:18" },
-    { id: 105, user: "Amani Mwangi", email: "user@demo.com", type: "deposit", amount: 2000, method: "Crypto", reference: "RKK1A2B3", status: "approved", createdAt: "2026-06-25 12:11" },
-  ],
-  trades: [
-    { id: 9001, user: "Amani Mwangi", symbol: "SCOM", side: "BUY", qty: 500, price: 42.1, status: "open", pnl: 320.5, createdAt: "2026-06-26 08:30" },
-    { id: 9002, user: "Cynthia Wairimu", symbol: "EQTY", side: "BUY", qty: 1200, price: 52.75, status: "open", pnl: -480, createdAt: "2026-06-26 09:00" },
-    { id: 9003, user: "Brian Otieno", symbol: "KCB", side: "SELL", qty: 300, price: 38.2, status: "closed", pnl: 210, createdAt: "2026-06-25 14:20" },
-    { id: 9004, user: "Esther Njeri", symbol: "AMAZON", side: "BUY", qty: 5, price: 232.7, status: "open", pnl: 45.1, createdAt: "2026-06-26 07:55" },
-  ],
+  payments: [],
+  trades: [],
   rewards: [],
   holdingPnl: {},
   settings: {
@@ -443,6 +432,7 @@ const unsynced = new Set<number>();
 const serverEarnings = new Map<string, number>();
 let syncTimer: number | null = null;
 let syncing = false;
+let financialCacheGeneration = 0;
 let rewardsMigratedFor = "";
 
 export function balanceOf(email: string): number {
@@ -462,6 +452,7 @@ export async function pullServer() {
   if (typeof window === "undefined") return;
   if (syncing) { window.setTimeout(()=>void pullServer(),100); return; }
   syncing = true;
+  const generation = financialCacheGeneration;
   try {
     const [fns, token] = await Promise.all([import("@/lib/balance.functions"), cloudToken()]);
     if (!token) return;
@@ -471,6 +462,7 @@ export async function pullServer() {
       rewardsMigratedFor = token;
     }
     const rewards = await listRewardsFn({ data: { token } });
+    if (await cloudToken() !== token || generation !== financialCacheGeneration) return;
     set(s => ({ ...s, rewards }));
     const hns = await import("@/lib/holdings.functions");
     const { listInvestments } = await import("./investments.functions");
@@ -478,7 +470,8 @@ export async function pullServer() {
       fns.listPayments({ data: { token } }),
       fns.listBalances({ data: { token } }),
       fns.listAdminEarnings({ data: { token } }),
-      Promise.all([hns.listTradesFn({ data: { token } }),listInvestments({data:{token}})]).then(([trd,investments])=>{
+      Promise.all([hns.listTradesFn({ data: { token } }),listInvestments({data:{token}})]).then(async ([trd,investments])=>{
+        if (await cloudToken() !== token || generation !== financialCacheGeneration) return;
         if (trd.ok) {
           const plans: Trade[] = investments.map(r=>({ id:r.id, investmentId:r.id,email:r.email,user:r.email,symbol:r.data.sym,side:r.data.side,qty:r.data.amount/r.data.entry,price:r.data.entry,status:r.status==="deleted"?"deleted":pendingInvestmentRequest(r)?"pending":r.status==="closed"?"closed":r.status==="active"?"open":"cancelled",pnl:r.status==="closed"?Number(r.data.finalProfit??0):r.data.profitOverride != null ? Number(r.data.profitOverride) : Number(r.profit_adjustment)-Number(r.collected),profitOverride:r.data.profitOverride ?? null,pendingProfitOverride:r.data.pendingProfitOverride ?? null,createdAt:r.opened_at??r.data.openedAt??"",segment:r.data.cls,position:r.data }));
           const planKeys = new Set(plans.map(r => `${r.email}:${r.id}`));
@@ -487,6 +480,7 @@ export async function pullServer() {
       }),
       hns.listHoldingsFn({ data: { token } }),
     ]);
+    if (await cloudToken() !== token || generation !== financialCacheGeneration) return;
     if (hld.ok) {
       serverHoldings.clear();
       const pnl: Record<string, Record<string, number>> = {};
@@ -529,6 +523,22 @@ export async function pullServer() {
       listeners.forEach(l => l());
     }
   } catch (error) { console.warn("Financial records refresh failed", error instanceof Error ? error.message : "Unknown error"); } finally { syncing = false; }
+}
+
+export function clearUserFinancialCache() {
+  financialCacheGeneration++;
+  serverBalances.clear();
+  serverHoldings.clear();
+  serverEarnings.clear();
+  unsynced.clear();
+  set(s => ({
+    ...s,
+    users: s.users.map(user => ({ ...user, balance: 0, onHold: 0, earnings: 0 })),
+    payments: [],
+    trades: [],
+    rewards: [],
+    holdingPnl: {},
+  }));
 }
 
 async function adminAdjust(email: string, delta: number, kind = "admin"): Promise<boolean> {
@@ -718,6 +728,7 @@ export const adminActions = {
     set(s => ({ ...s, payments: [payment, ...s.payments.filter(p => p.id !== payment.id)] }));
     unsynced.delete(payment.id);
     await pullServer();
+    notifyFinancialChange();
     return payment;
   },
   /** Approving credits (deposit) or debits (withdrawal) the user balance instantly. */
@@ -736,6 +747,7 @@ export const adminActions = {
         const decidedAt = new Date().toISOString().slice(0, 16).replace("T", " ");
         const res = await decidePaymentFn({ data: { token: await cloudToken(), id, ok, decidedAt } });
         if (!res.ok) { const { toast } = await import("sonner"); toast.error(res.error); }
+        else notifyFinancialChange();
       } catch { /* ignore */ }
       await pullServer();
       const { refreshBalance } = await import("@/lib/wallet-store");

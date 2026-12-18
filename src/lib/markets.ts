@@ -312,7 +312,8 @@ const PK = "quantyra_positions_v1";
 export function loadPositions(): Position[] {
   if (typeof window === "undefined") return [];
   const email = getSession()?.email ?? "";
-  try { return ownerRecords(JSON.parse(localStorage.getItem(`${PK}:${email}`) || localStorage.getItem(PK) || "[]") as Position[], email); } catch { return []; }
+  if (!email) return [];
+  try { return ownerRecords(JSON.parse(localStorage.getItem(`${PK}:${email.toLowerCase().trim()}`) || "[]") as Position[], email); } catch { return []; }
 }
 
 export function savePositions(p: Position[]) {
@@ -320,7 +321,7 @@ export function savePositions(p: Position[]) {
     const email = getSession()?.email;
     if (!email) return;
     const own = p.filter(row => !row.ownerEmail || row.ownerEmail === email).map(row => ({ ...row, ownerEmail: email }));
-    localStorage.setItem(`${PK}:${email}`, JSON.stringify(own));
+    localStorage.setItem(`${PK}:${email.toLowerCase().trim()}`, JSON.stringify(own));
     window.dispatchEvent(new Event("quantyra-positions"));
     void import("./position-sync").then(({ publishPositions }) => publishPositions(own));
   }

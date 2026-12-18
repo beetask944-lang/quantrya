@@ -2,6 +2,7 @@
 // this hook just mirrors it, refreshing every few seconds and on tab focus so
 // every device and session shows the same latest balance.
 import { useCallback, useEffect, useState } from "react";
+import { notifyFinancialChange } from "./financial-live";
 
 const LEGACY_KEY = "quantyra_wallet_v1";
 const POLL_MS = 4000;
@@ -17,14 +18,6 @@ async function token() {
   return getCloudToken();
 }
 
-/** Older app versions kept balances in the browser; move that once into the central wallet. */
-function legacyBalance(key: string): number {
-  try {
-    const raw = localStorage.getItem(LEGACY_KEY);
-    const store = raw ? (JSON.parse(raw) as Record<string, { balance: number }>) : {};
-    return Number(store[key]?.balance ?? 0);
-  } catch { return 0; }
-}
 function clearLegacy(key: string) {
   try {
     const raw = localStorage.getItem(LEGACY_KEY);
@@ -43,8 +36,8 @@ export async function refreshBalance(key: string) {
     const res = await getBalance({ data: { token: t, email: key } });
     if (!res.ok) return;
     const bal = res.balance;
-    if (res.exists || bal > 0) clearLegacy(key);
-    if (cache.get(key) !== bal) { cache.set(key, bal); notify(); }
+    clearLegacy(key);
+    if (cache.get(key) !== bal) { cache.set(key, bal); notify(); notifyFinancialChange(); }
   } catch { /* offline — keep last known server value */ }
 }
 
@@ -64,20 +57,18 @@ export async function refreshProfitBalance(key: string) {
 export async function refreshInvestmentCapital(key: string) {
   if (!key || typeof window === "undefined") return;
   try {
+    const { getSession, getCloudToken } = await import("./demo-auth");
+    const currentSession = getSession();
+    const currentToken = getCloudToken();
+    if (!currentSession || !currentToken || (currentSession.role !== "admin" && currentSession.email.toLowerCase().trim() !== key.toLowerCase().trim())) return;
     const { listInvestments } = await import("./investments.functions");
-    const rows = await listInvestments({ data: { token: await token() ?? "" } });
+    const { assetRequestKind } = await import("./investment-policy");
+    const rows = await listInvestments({ data: { token: currentToken } });
+    const latestSession = getSession();
+    if (getCloudToken() !== currentToken || !latestSession || (latestSession.role !== "admin" && latestSession.email.toLowerCase().trim() !== key.toLowerCase().trim())) return;
     const amount = rows.reduce((total, row) => {
-      if ((row.status !== "active" && row.status !== "pending") || row.data.legacyTradeId) return total;
-      const data = row.data as typeof row.data & {
-        saleCost?: number;
-        fromCost?: number;
-        fromSym?: string;
-      };
-      const principal = data.earnKind === "asset-sale"
-        ? Number(data.saleCost ?? 0)
-        : data.earnKind === "asset-exchange" && data.fromSym !== "USD"
-          ? Number(data.fromCost ?? 0)
-          : Number(data.amount ?? 0);
+      if (row.status !== "active" || assetRequestKind(row)) return total;
+      const principal = Number(row.data.amount ?? 0);
       return total + (Number.isFinite(principal) ? principal : 0);
     }, 0);
     if (investmentCapitalCache.get(key) !== amount) {
@@ -87,6 +78,16 @@ export async function refreshInvestmentCapital(key: string) {
   } catch { /* offline — keep last known server value */ }
 }
 
+export function clearWalletCaches() {
+  cache.clear();
+  profitCache.clear();
+  investmentCapitalCache.clear();
+  if (typeof window !== "undefined") {
+    try { localStorage.removeItem(LEGACY_KEY); } catch { /* storage unavailable */ }
+  }
+  notify();
+}
+
 /** Applies a balance change on the server (atomic). Returns false if it was refused. */
 export async function changeBalanceRemote(email: string, delta: number, kind = "trade"): Promise<boolean> {
   const key = email.toLowerCase().trim();
@@ -94,7 +95,7 @@ export async function changeBalanceRemote(email: string, delta: number, kind = "
   try {
     const { changeBalance } = await import("./balance.functions");
     const res = await changeBalance({ data: { token: await token(), email: key, delta, kind, ref: crypto.randomUUID() } });
-    if (res.ok) { cache.set(key, res.balance); notify(); return true; }
+    if (res.ok) { cache.set(key, res.balance); notify(); notifyFinancialChange(); return true; }
     if (typeof window !== "undefined") {
       const { toast } = await import("sonner");
       toast.error(res.error);

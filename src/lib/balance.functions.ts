@@ -113,7 +113,20 @@ export const getBalance = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const actor = await actorOf(data.token);
     const email = norm(data.email);
-    if (!actor || (actor.role !== "admin" && actor.email !== email)) return { ok: false as const, error: "Not authorised." };
+    if (!actor || (actor.role !== "admin" && norm(actor.email) !== email)) return { ok: false as const, error: "Not authorised." };
+    if (actor.role !== "admin") {
+      const { data: snapshot, error } = await (await db()).rpc("get_own_financial_snapshot", { _token: data.token });
+      if (error || !snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+        console.error("Could not load Main Balance", error?.message ?? "Invalid financial snapshot.");
+        return { ok: false as const, error: "Could not load Main Balance." };
+      }
+      const balance = (snapshot as { balance?: unknown }).balance;
+      if (typeof balance !== "number" || !Number.isFinite(balance)) {
+        console.error("Could not load Main Balance", "Invalid financial snapshot balance.");
+        return { ok: false as const, error: "Could not load Main Balance." };
+      }
+      return { ok: true as const, exists: true, balance };
+    }
     const { data: row } = await (await db()).from("platform_wallets").select("balance").eq("email", email).maybeSingle();
     return { ok: true as const, exists: !!row, balance: Number(row?.balance ?? 0) };
   });
@@ -124,8 +137,21 @@ export const getProfitBalance = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const actor = await actorOf(data.token);
     const email = norm(data.email);
-    if (!actor || (actor.role !== "admin" && actor.email !== email)) {
+    if (!actor || (actor.role !== "admin" && norm(actor.email) !== email)) {
       return { ok: false as const, error: "Not authorised." };
+    }
+    if (actor.role !== "admin") {
+      const { data: snapshot, error } = await (await db()).rpc("get_own_financial_snapshot", { _token: data.token });
+      if (error || !snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+        console.error("Could not load Profit Balance", error?.message ?? "Invalid financial snapshot.");
+        return { ok: false as const, error: "Could not load Profit Balance." };
+      }
+      const balance = (snapshot as { profitBalance?: unknown }).profitBalance;
+      if (typeof balance !== "number" || !Number.isFinite(balance)) {
+        console.error("Could not load Profit Balance", "Invalid financial snapshot amount.");
+        return { ok: false as const, error: "Could not load Profit Balance." };
+      }
+      return { ok: true as const, balance };
     }
     const { data: row, error } = await (await db())
       .from("platform_earnings")
@@ -148,20 +174,27 @@ export const listProfitTransfers = createServerFn({ method: "POST" })
       return { ok: false as const, error: "Not authorised.", transfers: [] as ProfitTransfer[] };
     }
     const transfersRows: any[] = [];
-    for (let from = 0; ; from += 1000) {
-      let query = (await db())
-        .from("platform_profit_transfers")
-        .select("id, email, amount, status, requested_at, reviewed_at, reviewed_by")
-        .order("requested_at", { ascending: false })
-        .range(from, from + 999);
-      if (actor.role !== "admin") query = query.eq("email", actor.email);
-      const { data: rows, error } = await query;
+    if (actor.role !== "admin") {
+      const { data: snapshot, error } = await (await db()).rpc("get_own_financial_snapshot", { _token: data.token });
       if (error) {
         console.error("Could not load profit transfer history", error.message);
         return { ok: false as const, error: "Could not load profit transfer history.", transfers: [] as ProfitTransfer[] };
       }
-      transfersRows.push(...(rows ?? []));
-      if ((rows ?? []).length < 1000) break;
+      transfersRows.push(...(((snapshot as { profitTransfers?: unknown[] } | null)?.profitTransfers) ?? []));
+    } else {
+      for (let from = 0; ; from += 1000) {
+        const { data: rows, error } = await (await db())
+          .from("platform_profit_transfers")
+          .select("id, email, amount, status, requested_at, reviewed_at, reviewed_by")
+          .order("requested_at", { ascending: false })
+          .range(from, from + 999);
+        if (error) {
+          console.error("Could not load profit transfer history", error.message);
+          return { ok: false as const, error: "Could not load profit transfer history.", transfers: [] as ProfitTransfer[] };
+        }
+        transfersRows.push(...(rows ?? []));
+        if ((rows ?? []).length < 1000) break;
+      }
     }
     const transfers = transfersRows.map((row: any): ProfitTransfer => ({
       id: Number(row.id),
@@ -257,7 +290,7 @@ export const changeBalance = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const actor = await actorOf(data.token);
     const email = norm(data.email);
-    if (!actor || (actor.role !== "admin" && actor.email !== email)) return { ok: false as const, error: "Not authorised." };
+    if (!actor || (actor.role !== "admin" && norm(actor.email) !== email)) return { ok: false as const, error: "Not authorised." };
     if (!Number.isFinite(data.delta) || data.delta === 0) return { ok: false as const, error: "Invalid amount." };
     if (!directWalletChangeAllowed(data.delta)) return { ok: false as const, error: "Wallet credits require administrator approval." };
     return apply(email, data.delta, data.kind || "trade", data.ref);
@@ -331,10 +364,40 @@ export const listPayments = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const actor = await actorOf(data.token);
     if (!actor) return { ok: false as const, payments: [] as any[] };
-    let q = (await db()).from("platform_payments").select("id, email, status, data").order("created_at", { ascending: false }).limit(2000);
-    if (actor.role !== "admin") q = q.eq("email", actor.email);
-    const { data: rows } = await q;
-    return { ok: true as const, payments: (rows ?? []).map((r: any) => ({ ...r.data, id: Number(r.id), email: r.email, status: r.status })) };
+    const database = await db();
+    const rows: any[] = [];
+    if (actor.role !== "admin") {
+      const { data: snapshot, error } = await database.rpc("get_own_financial_snapshot", { _token: data.token });
+      if (error) {
+        console.error("Could not load payment history", error.message);
+        return { ok: false as const, payments: [] as any[] };
+      }
+      rows.push(...(((snapshot as { payments?: any[] } | null)?.payments) ?? []));
+    } else {
+      for (let from = 0; ; from += 1000) {
+        const { data: page, error } = await database
+          .from("platform_payments")
+          .select("id, email, status, data, created_at")
+          .order("created_at", { ascending: false })
+          .range(from, from + 999);
+        if (error) {
+          console.error("Could not load payment history", error.message);
+          return { ok: false as const, payments: [] as any[] };
+        }
+        rows.push(...(page ?? []));
+        if ((page ?? []).length < 1000) break;
+      }
+    }
+    return {
+      ok: true as const,
+      payments: rows.map((r: any) => ({
+        ...r.data,
+        id: Number(r.id),
+        email: r.email,
+        status: r.status,
+        createdAt: r.data?.createdAt ?? r.created_at,
+      })),
+    };
   });
 
 export const submitPaymentFn = createServerFn({ method: "POST" })
@@ -343,7 +406,7 @@ export const submitPaymentFn = createServerFn({ method: "POST" })
     const actor = await actorOf(data.token);
     const p = data.payment;
     const email = norm(p.email);
-    if (!actor || (actor.role !== "admin" && actor.email !== email)) return { ok: false as const, error: "Not authorised." };
+    if (!actor || (actor.role !== "admin" && norm(actor.email) !== email)) return { ok: false as const, error: "Not authorised." };
     const amount = Number(p.amount);
     if (!(amount > 0) || (p.type !== "deposit" && p.type !== "withdrawal")) return { ok: false as const, error: "Invalid payment." };
     const { error } = await (await db()).rpc("submit_platform_payment", {

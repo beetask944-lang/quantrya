@@ -7,7 +7,7 @@ import { isRealUserEmail } from "@/lib/demo-auth";
 import { hasSufficientFunds } from "@/lib/funds-policy";
 import { ImageWithFallback } from "@/components/ImageWithFallback";
 import { ProfitBalancePanel } from "@/components/ProfitBalancePanel";
-import { LegacyActivityArchive } from "@/components/LegacyActivityArchive";
+import type { UserFinancialSnapshot } from "@/lib/user-financials.functions";
 
 type PayoutMethod = { id: string; label: string; address: string };
 
@@ -53,8 +53,8 @@ const QUICK = [100, 500, 1000, 5000];
 type Mode = "deposit" | "withdraw";
 
 export function WalletPanel({
-  balance, profitBalance, email, name, available, initialMode = "deposit",
-}: { balance: number; profitBalance: number; email: string; name?: string; available?: number; initialMode?: Mode }) {
+  balance, profitBalance, email, name, available, initialMode = "deposit", financialSnapshot,
+}: { balance: number; profitBalance: number; email: string; name?: string; available?: number; initialMode?: Mode; financialSnapshot: UserFinancialSnapshot }) {
   const withdrawable = available ?? balance;
   const [mode, setMode] = useState<Mode>(initialMode);
   const displayName = name || email;
@@ -80,26 +80,86 @@ export function WalletPanel({
         : <WithdrawPage balance={withdrawable} email={email} name={displayName} />}
 
       <ProfitBalancePanel email={email} balance={profitBalance} />
-      <TransactionHistory email={email} />
-      <LegacyActivityArchive email={email} section="transactions" />
+      <TransactionHistory snapshot={financialSnapshot} />
     </section>
   );
 }
 
-function TransactionHistory({ email }: { email: string }) {
-  const { payments } = useAdminStore();
-  const key = email.toLowerCase().trim();
+function TransactionHistory({ snapshot }: { snapshot: UserFinancialSnapshot }) {
+  const payments = snapshot.payments.map(payment => {
+    const data = payment.data;
+    const type = data.type === "withdrawal" ? "withdrawal" : "deposit";
+    return {
+      id: `payment-${payment.id}`,
+      category: type,
+      title: type === "deposit" ? "Deposit" : "Withdrawal",
+      amount: (type === "deposit" ? 1 : -1) * (Number(data.amount) || 0),
+      status: payment.status,
+      date: String(data.createdAt ?? payment.created_at),
+      detail: [data.method, data.destination, data.reference].filter(Boolean).join(" · "),
+      payment: {
+        id: payment.id,
+        user: String(data.user ?? snapshot.account.data.name ?? snapshot.email),
+        email: payment.email,
+        type,
+        amount: Number(data.amount) || 0,
+        method: data.method === "Bank" ? "Bank" as const : data.method === "Card" ? "Card" as const : "Crypto" as const,
+        reference: String(data.reference ?? ""),
+        status: payment.status,
+        createdAt: String(data.createdAt ?? payment.created_at),
+        receipt: typeof data.receipt === "string" ? data.receipt : undefined,
+        receiptName: typeof data.receiptName === "string" ? data.receiptName : undefined,
+        destination: typeof data.destination === "string" ? data.destination : undefined,
+      } satisfies Payment,
+    };
+  });
+  const adjustments = snapshot.ledger
+    .filter(entry => entry.kind !== "payment" && entry.kind !== "profit-transfer" && entry.kind !== "profit_transfer")
+    .map(entry => ({
+      id: `ledger-${entry.id}`,
+      category: "adjustment",
+      title: entry.kind === "admin" ? "Admin balance adjustment" : `${entry.kind.replace(/[-_]/g, " ")} balance change`,
+      amount: entry.delta,
+      status: "approved",
+      date: entry.created_at,
+      detail: entry.ref ?? "Wallet ledger",
+      payment: undefined,
+    }));
+  const earningsAdjustments = snapshot.earningsLedger
+    .filter(entry => entry.kind !== "profit-transfer" && entry.kind !== "profit_transfer")
+    .map(entry => ({
+      id: `earnings-${entry.id}`,
+      category: "adjustment",
+      title: "Profit Balance adjustment",
+      amount: entry.delta,
+      status: "approved",
+      date: entry.created_at,
+      detail: entry.ref,
+      payment: undefined,
+    }));
+  const transfers = snapshot.profitTransfers.map(transfer => ({
+    id: `profit-transfer-${transfer.id}`,
+    category: "profit-transfer",
+    title: "Profit transfer",
+    amount: transfer.amount,
+    status: transfer.status,
+    date: transfer.requested_at,
+    detail: "Profit Balance to Main Balance",
+    payment: undefined,
+  }));
+  const allRows = [...payments, ...adjustments, ...earningsAdjustments, ...transfers]
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   const [filter, setFilter] = useState<"all" | "deposit" | "withdrawal">("all");
   const [limit, setLimit] = useState(8);
   const [viewing, setViewing] = useState<Payment | null>(null);
 
-  const mine = payments.filter(p => p.email.toLowerCase() === key);
-  const rows = mine.filter(p => filter === "all" || p.type === filter);
+  const mine = payments;
+  const rows = allRows.filter(p => filter === "all" || p.category === filter);
   const shown = rows.slice(0, limit);
 
   const sum = (t: Payment["type"]) => mine
-    .filter(p => p.type === t && p.status === "approved")
-    .reduce((a, p) => a + p.amount, 0);
+    .filter(p => p.category === t && p.status === "approved")
+    .reduce((a, p) => a + Math.abs(p.amount), 0);
 
   return (
     <div className="rounded-2xl bg-card border border-border p-5">
@@ -133,16 +193,14 @@ function TransactionHistory({ email }: { email: string }) {
           {shown.map(p => (
             <li key={p.id} className="flex items-center justify-between gap-3 border-b border-border/60 pb-2 last:border-0 last:pb-0">
               <div className="flex min-w-0 items-center gap-3">
-                <span className={`grid size-9 shrink-0 place-items-center rounded-full ${p.type === "deposit" ? "bg-primary/15 text-primary" : "bg-muted text-foreground"}`}>
-                  {p.type === "deposit" ? <ArrowDownToLine className="size-4" /> : <ArrowUpFromLine className="size-4" />}
+                <span className={`grid size-9 shrink-0 place-items-center rounded-full ${p.amount >= 0 ? "bg-primary/15 text-primary" : "bg-muted text-foreground"}`}>
+                  {p.amount >= 0 ? <ArrowDownToLine className="size-4" /> : <ArrowUpFromLine className="size-4" />}
                 </span>
                 <div className="min-w-0">
-                  <p className="font-semibold capitalize">{p.type} · USD {p.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-                  <p className="text-xs text-muted-foreground truncate">
-                    {p.method}{p.destination ? ` · ${p.destination}` : ""} · {p.reference} · {p.createdAt}
-                  </p>
-                  {p.receipt && (
-                    <button onClick={() => setViewing(p)} className="mt-0.5 text-xs font-semibold text-primary underline-offset-2 hover:underline">
+                  <p className="font-semibold">{p.title} · USD {Math.abs(p.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                  <p className="text-xs text-muted-foreground truncate">{p.detail} · {p.date}</p>
+                  {p.payment?.receipt && (
+                    <button onClick={() => setViewing(p.payment ?? null)} className="mt-0.5 text-xs font-semibold text-primary underline-offset-2 hover:underline">
                       View receipt
                     </button>
                   )}
@@ -153,7 +211,7 @@ function TransactionHistory({ email }: { email: string }) {
                   : p.status === "approved" ? "bg-primary/15 text-primary"
                   : "bg-destructive/15 text-destructive"}`}>
                 {p.status === "pending" && <Clock className="size-3" />}
-                {p.status === "pending" ? "Pending" : p.status === "approved" ? "Successful" : "Rejected"}
+                {p.status === "pending" ? "Pending" : p.status === "approved" ? "Approved" : "Rejected"}
               </span>
             </li>
           ))}

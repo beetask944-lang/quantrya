@@ -113,7 +113,7 @@ export function useApprovedDeposits(email: string) {
         const res = await listPayments({ data: { token: getCloudToken() } });
         if (!alive || !res.ok) return;
         const sum = res.payments
-          .filter((p: any) => p.type === "deposit" && p.status === "approved" && (p.email ?? "").toLowerCase() === email.toLowerCase())
+          .filter((p: any) => p.type === "deposit" && p.status === "approved" && (p.email ?? "").toLowerCase().trim() === email.toLowerCase().trim())
           .reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
         setTotal(sum);
       } catch { /* keep last known total */ }

@@ -53,6 +53,14 @@ function set(next: Store) {
   listeners.forEach(l => l());
 }
 
+export function clearActivityCache() {
+  state = {};
+  if (typeof window !== "undefined") {
+    try { localStorage.removeItem(K); } catch { /* storage unavailable */ }
+  }
+  listeners.forEach(l => l());
+}
+
 /** Record an activity for a user. Safe to call from any event handler. */
 export function logActivity(email: string, event: Omit<Activity, "id" | "ts"> & { ts?: string }) {
   const key = email.toLowerCase().trim();

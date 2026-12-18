@@ -1,9 +1,9 @@
 import { LanguageSelector } from "@/components/LanguageSelector";
 import { useLiveMarkets } from "@/lib/markets";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  getSession, logout, findAccount, updateProfile, changePassword, getReferrals, getKyc,
+  getSession, logout, findAccount, updateProfile, changePassword, getReferrals,
   type Session, type Account,
 } from "@/lib/demo-auth";
 import {
@@ -11,7 +11,7 @@ import {
   TrendingDown, Lock, PiggyBank, Plus, PieChart, ArrowDownToLine, ArrowUpFromLine,
   Home, LineChart, Wallet, ListOrdered, User, Users, Camera, Copy, Share2, Gift, Landmark, Menu, ChevronRight, Pencil, ArrowLeft, ShieldCheck, Fingerprint, Crown, X,
 } from "lucide-react";
-import { MembershipPanel } from "@/components/MembershipPanel";
+import { MembershipBadge, MembershipPanel } from "@/components/MembershipPanel";
 import { KycPanel, KycStatusBadge } from "@/components/KycPanel";
 import { ImpersonationBar } from "@/components/ImpersonationBar";
 import { SecurityPanel } from "@/components/SecurityPanel";
@@ -31,12 +31,13 @@ import { localImageSource } from "@/lib/local-image-source";
 import { FundsLockPanel } from "@/components/FundsLockPanel";
 import { AutoInvestPanel, useAutoInvestEngine } from "@/components/AutoInvestPanel";
 import { useFunds } from "@/lib/funds-store";
-import { useInvestmentCapital, useProfitBalance, useWallet } from "@/lib/wallet-store";
+import { useWallet } from "@/lib/wallet-store";
 import { useDashboardMessage } from "@/lib/dashboard-message";
 import { DashboardOverview } from "@/components/DashboardOverview";
 import { Button } from "@/components/ui/button";
 import { useDisplayCurrency } from "@/lib/currency-store";
 import { useTradeApprovalSync } from "@/lib/trade-approval";
+import { activeInvestmentCapital, useUserFinancialSnapshot } from "@/lib/user-financials";
 
 
 export const Route = createFileRoute("/dashboard")({
@@ -78,6 +79,7 @@ function greet() {
 
 function Dashboard() {
   const navigate = useNavigate();
+  const router = useRouter();
   const [session, setSession] = useState<Session | null>(null);
   const [dark, setDark] = useState(false);
   const [hideBalance, setHideBalance] = useState(false);
@@ -87,9 +89,12 @@ function Dashboard() {
   const [walletMode, setWalletMode] = useState<"deposit" | "withdraw">("deposit");
   const { unread } = useNotifications();
   const [accountView, setAccountView] = useState<AccountView>("profile");
-  const { balance, setBalance } = useWallet(session?.email ?? "");
-  const { balance: profitBalance } = useProfitBalance(session?.email ?? "");
-  const { amount: activeInvestedCapital } = useInvestmentCapital(session?.email ?? "");
+  const { setBalance } = useWallet(session?.email ?? "");
+  const financial = useUserFinancialSnapshot(session?.email ?? "");
+  const financialSnapshot = financial.snapshot;
+  const balance = financialSnapshot?.balance ?? 0;
+  const profitBalance = financialSnapshot?.profitBalance ?? 0;
+  const activeInvestedCapital = activeInvestmentCapital(financialSnapshot);
   const { locked } = useFunds();
   const available = Math.max(0, balance - locked);
   useTradeApprovalSync();
@@ -128,7 +133,28 @@ function Dashboard() {
 
   if (!session) return null;
 
-  function signOut() { logout(); setSession(null); navigate({ to: "/login", replace: true }); }
+  function signOut() {
+    router.options.context.queryClient.clear();
+    void router.invalidate();
+    logout();
+    setSession(null);
+    navigate({ to: "/login", replace: true });
+  }
+
+  if (financial.loading && !financialSnapshot) {
+    return <main className="grid min-h-screen place-items-center p-6 text-sm text-muted-foreground" role="status">Loading live financial data…</main>;
+  }
+  if (!financialSnapshot || financial.error) {
+    return <main className="grid min-h-screen place-items-center p-6">
+      <section className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 text-center">
+        <p className="text-sm text-destructive" role="alert">{financial.error || "Live financial data is unavailable."}</p>
+        <div className="flex justify-center gap-2">
+          <Button variant="outline" onClick={() => void financial.refresh()}>Retry</Button>
+          <Button onClick={signOut}>Sign out</Button>
+        </div>
+      </section>
+    </main>;
+  }
 
   const pageTheme = tab === "account"
     ? {
@@ -189,7 +215,7 @@ function Dashboard() {
       </div>
 
       <main className="user-panel-main mx-auto max-w-[1680px] space-y-4 px-4 pt-4 md:px-6">
-        {tab === "home" && <DashboardOverview email={session.email} name={session.name} accountId={findAccount(session.email)?.referralCode ?? "—"} balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} available={available} currency={currency} fxRate={fxRate} hidden={hideBalance} onCurrency={setCurrency} onHide={() => setHideBalance(v => !v)} markets={liveMarkets} onNavigate={(next, mode) => { if (mode) setWalletMode(mode); if (next === "account") setAccountView("membership"); setTab(next); }} />}
+        {tab === "home" && <DashboardOverview email={session.email} name={session.name} accountId={financialSnapshot.account.data.referralCode?.toString() ?? "—"} balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} available={available} currency={currency} fxRate={fxRate} hidden={hideBalance} onCurrency={setCurrency} onHide={() => setHideBalance(v => !v)} markets={liveMarkets} financialSnapshot={financialSnapshot} onNavigate={(next, mode) => { if (mode) setWalletMode(mode); if (next === "account") setAccountView("membership"); setTab(next); }} />}
 
         {tab === "lock" && <FundsLockPanel balance={balance} onBack={() => setTab("home")} />}
 
@@ -200,17 +226,21 @@ function Dashboard() {
         )}
 
         {tab === "wallet" && (
-          <WalletPanel key={walletMode} initialMode={walletMode} balance={balance} profitBalance={profitBalance} email={session.email} name={session.name} available={available} />
+          <WalletPanel key={walletMode} initialMode={walletMode} balance={balance} profitBalance={profitBalance} email={session.email} name={session.name} available={available} financialSnapshot={financialSnapshot} />
         )}
 
         {tab === "portfolio" && (
-          <PortfolioPanel balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} email={session.email} onTrade={() => setTab("trade")} onClosed={() => {}} onConvert={(sym) => { setPendingConvert(sym); setTab("trade"); }} />
+          <PortfolioPanel balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} email={session.email} onTrade={() => setTab("trade")} onClosed={() => {}} onConvert={(sym) => { setPendingConvert(sym); setTab("trade"); }} financialSnapshot={financialSnapshot} />
         )}
 
 
         {tab === "account" && (
           <AccountTab
             email={session.email}
+            financialSnapshot={financialSnapshot}
+            balance={balance}
+            profitBalance={profitBalance}
+            activeInvestedCapital={activeInvestedCapital}
             onSignOut={signOut}
             onUpdated={(n) => setSession(s => s ? { ...s, name: n } : s)}
             view={accountView}
@@ -354,8 +384,12 @@ function NavBtn({ icon, label, active, onClick, mobile = false }: { icon: React.
 
 const inputCls = "mt-1 w-full rounded-lg border border-input bg-background px-3 py-2.5 outline-none focus:ring-2 focus:ring-ring";
 
-function AccountTab({ email, onSignOut, onUpdated, view, setView, dark, onToggleDark, hideBalance, onToggleHideBalance, onDeposit }: {
+function AccountTab({ email, financialSnapshot, balance, profitBalance, activeInvestedCapital, onSignOut, onUpdated, view, setView, dark, onToggleDark, hideBalance, onToggleHideBalance, onDeposit }: {
   email: string;
+  financialSnapshot: NonNullable<ReturnType<typeof useUserFinancialSnapshot>["snapshot"]>;
+  balance: number;
+  profitBalance: number;
+  activeInvestedCapital: number;
   onSignOut: () => void;
   onUpdated: (name: string) => void;
   view: AccountView;
@@ -376,13 +410,33 @@ function AccountTab({ email, onSignOut, onUpdated, view, setView, dark, onToggle
   
 
   useEffect(() => {
-    const a = findAccount(email);
-    if (a) { setAcct(a); setForm({ name: a.name, username: a.username, phone: a.phone ?? "" }); }
-  }, [email]);
+    const data = financialSnapshot.account.data;
+    const a: Account = {
+      ...data,
+      email: financialSnapshot.account.email,
+      password: "",
+      role: "user",
+      status: financialSnapshot.account.status as Account["status"],
+      name: String(data.name ?? ""),
+      username: financialSnapshot.account.username,
+      phone: financialSnapshot.account.phone ?? undefined,
+      referralCode: String(data.referralCode ?? ""),
+      kyc: data.kyc as Account["kyc"],
+      registeredAt: financialSnapshot.account.created_at,
+    };
+    setAcct(a);
+    if (view !== "edit") setForm({ name: a.name, username: a.username, phone: a.phone ?? "" });
+  }, [email, financialSnapshot.account, view]);
 
-  if (!acct) return null;
+  if (!acct || acct.email.toLowerCase().trim() !== email.toLowerCase().trim()) return null;
 
-  const kyc = getKyc(email);
+  const kyc = acct.kyc ?? { status: "unverified" as const, required: false };
+  const financialSummary = [
+    { label: "Main Balance", amount: balance },
+    { label: "Profit Balance", amount: profitBalance },
+    { label: "Active Invested Capital", amount: activeInvestedCapital },
+    { label: "Total Portfolio Value", amount: balance + activeInvestedCapital + profitBalance },
+  ];
   const referrals = getReferrals(acct.referralCode);
   const shareLink = typeof window !== "undefined" ? `${window.location.origin}/register?ref=${acct.referralCode}` : "";
 
@@ -657,6 +711,23 @@ function AccountTab({ email, onSignOut, onUpdated, view, setView, dark, onToggle
           <button onClick={() => setView("edit")} aria-label="Edit profile" className="shrink-0 size-10 grid place-items-center rounded-lg bg-primary text-primary-foreground">
             <Pencil className="size-4" />
           </button>
+        </div>
+      </section>
+
+      <section className="rounded-2xl bg-card border border-border p-5">
+        <h2 className="font-bold text-lg">Financial summary</h2>
+        <MembershipBadge email={email} onClick={() => setView("membership")} />
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          {financialSummary.map(({ label, amount }) => (
+            <div key={label} className="rounded-xl bg-muted/60 p-3">
+              <p className="text-xs text-muted-foreground">{label}</p>
+              <p className="mt-1 font-bold tabular-nums">USD {amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
+          <span>Account status: <strong className="capitalize text-foreground">{acct.status ?? "active"}</strong></span>
+          <span>Verification: <strong className="capitalize text-foreground">{kyc.status.replace("_", " ")}</strong></span>
         </div>
       </section>
 

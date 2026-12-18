@@ -1,5 +1,5 @@
 import { LanguageSelector } from "@/components/LanguageSelector";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { registerAccount } from "@/lib/demo-auth";
 import { PasswordInput } from "@/components/PasswordInput";
@@ -26,6 +26,7 @@ export const Route = createFileRoute("/register")({
 
 function Register() {
   const navigate = useNavigate();
+  const router = useRouter();
   const search = Route.useSearch();
   const [form, setForm] = useState({
     name: "", username: "", phone: "", email: "", password: "", confirm: "",
@@ -53,6 +54,8 @@ function Register() {
       password: form.password, referredByCode: form.ref,
     });
     if (!res.ok) { setErr(res.error); setPending(false); return; }
+    router.options.context.queryClient.clear();
+    await router.invalidate();
     navigate({ to: "/dashboard", replace: true });
   }
 

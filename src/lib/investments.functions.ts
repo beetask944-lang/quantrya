@@ -23,11 +23,25 @@ export const listInvestments = createServerFn({ method: "POST" })
   .inputValidator(z.object({ token: z.string() }))
   .handler(async ({ data }) => {
     const actor = await access(data.token);
-    let query = actor.db.from("platform_investments").select("*").order("created_at", { ascending: false });
-    if (!actor.admin) query = query.eq("email", actor.email);
-    const { data: rows, error } = await query;
-    if (error) throw new Error("Unable to load investments.");
-    return rows as unknown as InvestmentRecord[];
+    if (!actor.admin) {
+      const { data: snapshot, error } = await actor.db.rpc("get_own_financial_snapshot", { _token: data.token });
+      if (error) throw new Error("Unable to load investments. Confirm the accurate-user-financials SQL has been applied.");
+      const rows = (snapshot as { investments?: InvestmentRecord[] } | null)?.investments;
+      if (!Array.isArray(rows)) throw new Error("The investment response has an invalid shape.");
+      return rows;
+    }
+    const rows: InvestmentRecord[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data: page, error } = await actor.db
+        .from("platform_investments")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .range(from, from + 999);
+      if (error) throw new Error("Unable to load investments.");
+      rows.push(...((page ?? []) as unknown as InvestmentRecord[]));
+      if ((page ?? []).length < 1000) break;
+    }
+    return rows;
   });
 export const actOnInvestment = createServerFn({ method: "POST" })
   .inputValidator(z.object({ token: z.string(), id: z.number().int().positive(), action: z.enum(["submit", "approve", "reject", "collect", "request-close", "close", "admin-close", "approve-close", "reject-close", "approve-collect", "reject-collect", "adjust", "set-outcome", "continue", "adopt-trade"]), position: z.any().optional(), profit: z.number().finite().optional(), profitTiming: z.enum(["now", "close"]).optional(), earn: z.object({ kind: z.enum(["staking","mining","mining-plan"]), planId: z.string(), durationId: z.string().optional(), amount: z.number().positive().finite().optional(), units: z.number().positive().finite().optional() }).optional() }))

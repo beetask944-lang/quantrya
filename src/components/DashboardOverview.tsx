@@ -1,16 +1,14 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ArrowDownLeft, ArrowDownToLine, ArrowUpRight, ArrowUpFromLine, Copy, Check, Eye, EyeOff, Lock, PiggyBank, PlusCircle, PieChart, TrendingUp } from "lucide-react";
 import { Pie, PieChart as AllocationChart, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import { Button } from "@/components/ui/button";
 import { AssetLogo, InstrumentIcon } from "@/components/InstrumentIcon";
-import { useHoldings } from "@/lib/holdings-store";
-import { useActivity, ACTIVITY_LABEL } from "@/lib/asset-history";
-import { useAdminStore } from "@/lib/admin-store";
-import { currencyRows, usdRate, type Instrument } from "@/lib/markets";
+import type { Instrument } from "@/lib/markets";
 import { DISPLAY_CURRENCIES, type DisplayCurrency } from "@/lib/currency-store";
 import { MembershipBadge } from "@/components/MembershipPanel";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ProfitBalancePanel } from "@/components/ProfitBalancePanel";
+import type { UserFinancialSnapshot } from "@/lib/user-financials.functions";
 
 type Destination = "trade" | "wallet" | "portfolio" | "lock" | "autoinvest" | "account";
 type Props = {
@@ -18,74 +16,64 @@ type Props = {
   currency: DisplayCurrency; fxRate: number; hidden: boolean;
   onCurrency: (currency: DisplayCurrency) => void; onHide: () => void;
   onNavigate: (destination: Destination, mode?: "deposit" | "withdraw") => void;
-  markets: Instrument[];
+  markets: Instrument[]; financialSnapshot: UserFinancialSnapshot;
 };
 
 const allocationColors: Record<string, string> = {
-  Cash: "var(--overview-gold)", Profit: "var(--overview-green-light)", Investments: "var(--overview-violet)", Forex: "var(--overview-forex)", Crypto: "var(--overview-blue)",
-  Commodities: "var(--overview-coral)", Stocks: "var(--overview-violet)",
-  Agriculture: "var(--overview-agriculture)", "Real Estate": "var(--overview-realestate)",
+  Cash: "var(--overview-gold)", Profit: "var(--overview-green-light)", Investments: "var(--overview-violet)",
 };
 const labels: Record<string, string> = { forex: "Forex", crypto: "Crypto", commodities: "Commodities", stocks: "Stocks" };
 
-export function DashboardOverview({ email, name, accountId, balance, profitBalance, activeInvestedCapital, available, currency, fxRate, hidden, onCurrency, onHide, onNavigate, markets }: Props) {
-  const { holdings } = useHoldings(email);
-  const activity = useActivity(email);
-  const { payments, trades, holdingPnl } = useAdminStore();
-  const myHoldingPnl = holdingPnl[email.toLowerCase().trim()] ?? {};
+export function DashboardOverview({ email, name, accountId, balance, profitBalance, activeInvestedCapital, available, currency, fxRate, hidden, onCurrency, onHide, onNavigate, markets, financialSnapshot }: Props) {
   const [copied, setCopied] = useState(false);
-  const key = email.toLowerCase().trim();
-  const mine = trades.filter(t => t.email?.toLowerCase().trim() === key);
-  const open = mine.filter(t => t.status === "open" || t.status === "pending");
-  const currencies = useMemo(() => currencyRows(markets), [markets]);
+  const openInvestments = financialSnapshot.investments.filter(row => row.status === "active" || row.status === "pending");
   const [transferOpen, setTransferOpen] = useState(false);
-  const held = holdings.map(h => {
-    const market = markets.find(m => m.sym === h.sym);
-    const rate = market?.price ?? usdRate(currencies, h.sym);
-    return { ...h, value: h.units * rate + (myHoldingPnl[h.sym] ?? 0), cls: market?.cls ?? "forex" };
-  });
-  const tradeValue = open.reduce((sum, t) => sum + t.qty * t.price, 0);
-  const invested = held.reduce((sum, h) => sum + h.costUsd, 0) + tradeValue + activeInvestedCapital;
-  const portfolioValue = balance + invested + profitBalance;
+  const portfolioValue = balance + activeInvestedCapital + profitBalance;
   const total = portfolioValue;
   const symbol = DISPLAY_CURRENCIES.find(c => c.code === currency)?.symbol ?? "$";
   const money = (value: number) => hidden ? "••••" : `${symbol}${(value * fxRate).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  // Bucket every holding/trade into one of the seven categories; agriculture and
-  // real-estate instruments are tagged via investmentCategory on the market row.
-  const categoryOf = (sym: string, fallback: string) => {
-    const market = markets.find(m => m.sym === sym);
-    if (market?.investmentCategory === "agriculture") return "Agriculture";
-    if (market?.investmentCategory === "real-estate") return "Real Estate";
-    return labels[market?.cls ?? fallback] ?? "Crypto";
-  };
-  const allocation = Object.keys(allocationColors).map(label => ({
-    name: label,
-    value: label === "Cash" ? balance : label === "Profit" ? profitBalance
-      : label === "Investments" ? activeInvestedCapital
-        : held.filter(h => categoryOf(h.sym, h.cls) === label).reduce((sum, h) => sum + h.costUsd, 0)
-          + open.filter(t => categoryOf(t.symbol, "crypto") === label).reduce((sum, t) => sum + t.qty * t.price, 0),
-  }));
-  // Per-asset distribution: every product the user has money in, with its share.
-  const assetRows = [
+  const allocation = [
+    { name: "Cash", value: balance },
+    { name: "Profit", value: profitBalance },
+    { name: "Investments", value: activeInvestedCapital },
+  ];
+  const assetRows: { sym: string; name: string; cls: "cash" | "profit" | "investments"; value: number }[] = [
     ...(balance > 0 ? [{ sym: "CASH", name: "Main Balance", cls: "cash" as const, value: balance }] : []),
     ...(profitBalance > 0 ? [{ sym: "PROFIT", name: "Profit Balance", cls: "profit" as const, value: profitBalance }] : []),
     ...(activeInvestedCapital > 0 ? [{ sym: "INVESTMENTS", name: "Active investments", cls: "investments" as const, value: activeInvestedCapital }] : []),
-    ...held.map(h => ({ sym: h.sym, name: h.name, cls: h.cls, value: h.costUsd })),
-    ...open.map(t => {
-      const market = markets.find(m => m.sym === t.symbol);
-      return { sym: t.symbol, name: `${market?.name ?? t.symbol} (${t.side.toLowerCase()} trade)`, cls: market?.cls ?? "crypto", value: t.qty * t.price };
-    }),
   ].filter(r => r.value > 0.004).sort((a, b) => b.value - a.value);
   const picked = ["BTC/USDT", "ETH/USDT", "AAPL"].map(sym => markets.find(m => m.sym === sym)).filter((m): m is Instrument => Boolean(m));
   const recent = [
-    ...payments.filter(p => p.email.toLowerCase().trim() === key).map(p => ({
-      id: `payment-${p.id}`, title: p.type === "deposit" ? "Deposit" : "Withdrawal", date: p.createdAt,
-      detail: `${p.method} · ${p.reference}`, amount: p.type === "deposit" ? p.amount : -p.amount,
-      status: p.status, destination: "wallet" as Destination,
+    ...financialSnapshot.payments.map(payment => {
+      const data = payment.data;
+      const type = data.type === "withdrawal" ? "withdrawal" : "deposit";
+      return {
+        id: `payment-${payment.id}`,
+        title: type === "deposit" ? "Deposit" : "Withdrawal",
+        date: String(data.createdAt ?? payment.created_at),
+        detail: [data.method, data.reference].filter(Boolean).join(" · "),
+        amount: (type === "deposit" ? 1 : -1) * (Number(data.amount) || 0),
+        status: payment.status,
+        destination: "wallet" as Destination,
+      };
+    }),
+    ...financialSnapshot.ledger.filter(entry => entry.kind !== "payment" && entry.kind !== "profit-transfer" && entry.kind !== "profit_transfer").map(entry => ({
+      id: `ledger-${entry.id}`,
+      title: entry.kind === "admin" ? "Balance adjustment" : entry.kind.replace(/[-_]/g, " "),
+      date: entry.created_at,
+      detail: entry.ref ?? "Wallet ledger",
+      amount: entry.delta,
+      status: "approved",
+      destination: "wallet" as Destination,
     })),
-    ...activity.map(a => ({ id: `activity-${a.id}`, title: ACTIVITY_LABEL[a.kind], date: a.ts,
-      detail: `${a.sym}${a.note ? ` · ${a.note}` : ""}`, amount: ["sell", "convert-out", "trade-closed"].includes(a.kind) ? a.usd : -a.usd,
-      status: "", destination: "portfolio" as Destination,
+    ...financialSnapshot.profitTransfers.map(transfer => ({
+      id: `profit-transfer-${transfer.id}`,
+      title: "Profit transfer",
+      date: transfer.requested_at,
+      detail: "Profit Balance to Main Balance",
+      amount: transfer.amount,
+      status: transfer.status,
+      destination: "wallet" as Destination,
     })),
   ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 6);
 
@@ -129,8 +117,8 @@ export function DashboardOverview({ email, name, accountId, balance, profitBalan
       <article className="overview-portfolio min-w-0 rounded-lg p-4 md:p-5">
         <p className="text-xs font-medium opacity-90">Portfolio value</p>
         <p className="overview-heading overview-stat mt-1 tabular-nums">{money(portfolioValue)}</p>
-        <p className="mt-1 text-xs opacity-90">{money(invested)} invested</p>
-        <p className="mt-4 hidden text-xs md:block">{open.length} open trades · {holdings.length} holdings</p>
+        <p className="mt-1 text-xs opacity-90">{money(activeInvestedCapital)} invested</p>
+        <p className="mt-4 hidden text-xs md:block">{openInvestments.length} open or pending investments · {financialSnapshot.holdings.length} holdings</p>
       </article>
       <article className="overview-gain min-w-0 rounded-lg p-4 md:p-5">
         <p className="text-xs font-medium opacity-90">Profit Balance</p>

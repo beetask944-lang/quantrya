@@ -40,6 +40,8 @@ function LoginPage() {
     try {
       const res = await signIn(identifier, password);
       if (!res.ok) { setErr(res.error); setPending(false); return; }
+      router.options.context.queryClient.clear();
+      await router.invalidate();
       navigate({ to: res.session.role === "admin" ? "/admin" : "/dashboard", replace: true });
     } catch {
       setErr("Invalid email or password.");
@@ -48,13 +50,15 @@ function LoginPage() {
   }
 
 
-  function biometric(kind: "fingerprint" | "face") {
+  async function biometric(kind: "fingerprint" | "face") {
     if (pending) return;
     setErr(null);
     try {
       const res = loginWithBiometric(identifier, kind);
       if (!res.ok) { setErr(res.error); return; }
       setPending(true);
+      router.options.context.queryClient.clear();
+      await router.invalidate();
       navigate({ to: res.session.role === "admin" ? "/admin" : "/dashboard", replace: true });
     } catch {
       setErr("Invalid email or password.");

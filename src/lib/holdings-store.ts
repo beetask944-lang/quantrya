@@ -32,6 +32,14 @@ function set(next: Store) {
   listeners.forEach(l => l());
 }
 
+export function clearHoldingsCache() {
+  state = {};
+  if (typeof window !== "undefined") {
+    try { localStorage.removeItem(K); } catch { /* storage unavailable */ }
+  }
+  listeners.forEach(l => l());
+}
+
 /** Non-hook read of a user's current holdings (e.g. for the admin panel). */
 export function holdingsOf(email: string): Holding[] {
   const key = email.toLowerCase().trim();
@@ -70,7 +78,7 @@ export async function pullHoldings(email: string) {
     if (!res.ok) return;
     const store = get();
     const map: Record<string, Holding> = {};
-    for (const r of res.holdings) if (r.email === key && r.units > 1e-12) map[r.sym] = { sym: r.sym, name: r.name, units: r.units, costUsd: r.costUsd };
+    for (const r of res.holdings) if (r.email.toLowerCase().trim() === key && r.units > 1e-12) map[r.sym] = { sym: r.sym, name: r.name, units: r.units, costUsd: r.costUsd };
     set({ ...store, [key]: map });
   } catch { /* offline — keep last known */ }
 }

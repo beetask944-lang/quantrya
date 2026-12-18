@@ -16,8 +16,12 @@ async function db(): Promise<any> {
 
 async function actorOf(token?: string) {
   if (!token) return null;
-  const { data } = await (await db()).from("platform_sessions").select("email, role").eq("token", token).maybeSingle();
-  return (data as { email: string; role: string } | null) ?? null;
+  const database = await db();
+  const { data: session } = await database.from("platform_sessions").select("email, role").eq("token", token).maybeSingle();
+  if (!session) return null;
+  const { data: account } = await database.from("platform_accounts").select("role,status").eq("email", session.email).maybeSingle();
+  if (!account || account.role !== session.role || account.status !== "active") return null;
+  return { email: norm(session.email), role: session.role };
 }
 
 const norm = (e: string) => String(e).toLowerCase().trim();
@@ -81,9 +85,20 @@ export const listHoldingsFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const actor = await actorOf(data.token);
     if (!actor) return { ok: false as const, holdings: [] as any[] };
+    if (actor.role !== "admin") {
+      const { data: snapshot, error } = await (await db()).rpc("get_own_financial_snapshot", { _token: data.token });
+      if (error) return { ok: false as const, holdings: [] as any[] };
+      const rows = (snapshot as { holdings?: any[] } | null)?.holdings ?? [];
+      return {
+        ok: true as const,
+        holdings: rows.map((r: any) => ({
+          email: r.email, sym: r.sym, name: r.name,
+          units: Number(r.units), costUsd: Number(r.cost_usd), pnlAdjustment: Number(r.pnl_adjustment),
+        })),
+      };
+    }
     let q = (await db()).from("platform_holdings").select("email, sym, name, units, cost_usd, pnl_adjustment");
-    if (actor.role !== "admin") q = q.eq("email", norm(actor.email));
-    else if (data.email) q = q.eq("email", norm(data.email));
+    if (data.email) q = q.eq("email", norm(data.email));
     const { data: rows } = await q;
     return {
       ok: true as const,
@@ -167,9 +182,24 @@ export const listTradesFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const actor = await actorOf(data.token);
     if (!actor) return { ok: false as const, trades: [] as any[] };
-    let q = (await db()).from("platform_trades").select("id, email, data, created_at").order("created_at", { ascending: false }).limit(2000);
-    if (actor.role !== "admin") q = q.eq("email", norm(actor.email));
-    const { data: rows } = await q;
+    const database = await db();
+    const rows: any[] = [];
+    if (actor.role !== "admin") {
+      const { data: snapshot, error } = await database.rpc("get_own_financial_snapshot", { _token: data.token });
+      if (error) return { ok: false as const, trades: [] as any[] };
+      rows.push(...(((snapshot as { trades?: any[] } | null)?.trades) ?? []));
+    } else {
+      for (let from = 0; ; from += 1000) {
+        const { data: page, error } = await database
+          .from("platform_trades")
+          .select("id, email, data, created_at")
+          .order("created_at", { ascending: false })
+          .range(from, from + 999);
+        if (error) return { ok: false as const, trades: [] as any[] };
+        rows.push(...(page ?? []));
+        if ((page ?? []).length < 1000) break;
+      }
+    }
     return { ok: true as const, trades: (rows ?? []).map((r: any) => ({ ...r.data, serverId: Number(r.id), email: r.email })) };
   });
 

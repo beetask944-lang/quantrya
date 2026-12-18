@@ -470,10 +470,24 @@ export function findByReferralCode(code: string): Account | undefined {
   return read().find(a => a.referralCode.toUpperCase() === code.toUpperCase().trim());
 }
 
+function clearFinancialCachesForAuthChange() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event("quantyra-auth-change"));
+  void Promise.all([
+    import("./wallet-store").then(module => module.clearWalletCaches()),
+    import("./holdings-store").then(module => module.clearHoldingsCache()),
+    import("./asset-history").then(module => module.clearActivityCache()),
+    import("./admin-store").then(module => module.clearUserFinancialCache()),
+  ]).catch(error => {
+    console.warn("Could not clear cached financial data", error instanceof Error ? error.message : "Unknown error");
+  });
+}
+
 function startSession(u: Account): Session {
   const s: Session = { email: u.email, role: u.role, name: u.name };
   if (typeof window !== "undefined") {
     localStorage.setItem(KEY, JSON.stringify(s));
+    clearFinancialCachesForAuthChange();
     // Backfill legacy accounts only; an existing registration location is never overwritten.
     void captureRegistrationLocation(u.email);
   }
@@ -740,6 +754,7 @@ export function logout() {
     localStorage.removeItem(KEY);
     localStorage.removeItem("quantyra_admin_impersonation");
     setCloudToken(null);
+    clearFinancialCachesForAuthChange();
     if (token) {
       void import("@/lib/accounts.functions")
         .then(m => m.cloudSignOut({ data: { token } }))
@@ -815,7 +830,7 @@ export const DEMO_USERS: Record<string, { password: string; role: Role; name: st
 
 export function adminUpdateAccount(
   email: string,
-  patch: { name?: string; phone?: string; email?: string; password?: string },
+  patch: { name?: string; username?: string; phone?: string; email?: string; password?: string },
 ): { ok: true; account: Account } | { ok: false; error: string } {
   const list = read();
   const idx = list.findIndex(a => a.email === email.toLowerCase().trim());
@@ -825,6 +840,13 @@ export function adminUpdateAccount(
   if (patch.name !== undefined) {
     if (!patch.name.trim()) return { ok: false, error: "Name cannot be empty." };
     next.name = patch.name.trim();
+  }
+  if (patch.username !== undefined) {
+    const username = patch.username.toLowerCase().trim();
+    if (!username) return { ok: false, error: "Username cannot be empty." };
+    if (list.some((a, i) => i !== idx && a.username.toLowerCase().trim() === username))
+      return { ok: false, error: "Username already in use." };
+    next.username = username;
   }
   if (patch.phone !== undefined) next.phone = patch.phone.trim();
   if (patch.email !== undefined) {

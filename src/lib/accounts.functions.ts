@@ -271,6 +271,76 @@ export const cloudRenameAccount = createServerFn({ method: "POST" })
     return { ok: true as const };
   });
 
+/** Admin-only: update a user's login and contact details through the central account RPC. */
+export const adminUpdateUserAccount = createServerFn({ method: "POST" })
+  .inputValidator((d: {
+    token?: string;
+    targetEmail: string;
+    newEmail: string;
+    newUsername: string;
+    newPhone: string;
+    newPassword?: string;
+  }) => d)
+  .handler(async ({ data }) => {
+    const actor = await sessionOwner(data.token);
+    if (!actor || actor.role !== "admin" || !data.token) {
+      return { ok: false as const, error: "Not authorised." };
+    }
+
+    const { data: result, error } = await (await admin()).rpc("admin_update_user_account", {
+      _token: data.token,
+      _target_email: data.targetEmail,
+      _new_email: data.newEmail,
+      _new_username: data.newUsername,
+      _new_phone: data.newPhone,
+      _new_password: data.newPassword || null,
+    });
+    if (error) {
+      console.error("admin_update_user_account failed", error.message);
+      const message = error.message.toUpperCase();
+      if (message.includes("EMAIL_ALREADY_IN_USE") || message.includes("ACCOUNT_PERMANENTLY_CLEARED")) {
+        return { ok: false as const, error: "Email already in use." };
+      }
+      if (message.includes("USERNAME_ALREADY_IN_USE")) {
+        return { ok: false as const, error: "Username already in use." };
+      }
+      if (message.includes("PHONE_ALREADY_IN_USE")) {
+        return { ok: false as const, error: "Phone number already in use." };
+      }
+      if (message.includes("NEW_PASSWORD_REQUIRED")) {
+        return { ok: false as const, error: "Enter a new password when changing the email address." };
+      }
+      if (message.includes("INVALID_PASSWORD")) {
+        return { ok: false as const, error: "New password must be at least 6 characters." };
+      }
+      if (message.includes("INVALID_USER_DETAILS")) {
+        return { ok: false as const, error: "Enter a valid email address, username, and phone number." };
+      }
+      if (message.includes("NOT_AUTHORISED")) {
+        return { ok: false as const, error: "Not authorised." };
+      }
+      if (message.includes("USER_NOT_FOUND")) {
+        return { ok: false as const, error: "User account not found." };
+      }
+      return { ok: false as const, error: "Could not update user details." };
+    }
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      return { ok: false as const, error: "The server returned an invalid account response." };
+    }
+    const account = result as { email?: unknown; username?: unknown; phone?: unknown };
+    if (typeof account.email !== "string" || typeof account.username !== "string") {
+      return { ok: false as const, error: "The server returned an invalid account response." };
+    }
+    return {
+      ok: true as const,
+      account: {
+        email: account.email,
+        username: account.username,
+        phone: typeof account.phone === "string" ? account.phone : "",
+      },
+    };
+  });
+
 export const cloudSignOut = createServerFn({ method: "POST" })
   .inputValidator((d: { token?: string }) => d)
   .handler(async ({ data }) => {
