@@ -462,15 +462,15 @@ export async function pullServer() {
     if (!token) return;
     if (rewardsMigratedFor !== token) {
       // Only validated administrators can import previously assigned rewards.
-      try { await saveRewardsFn({ data: { token, rewards: get().rewards } }); } catch { /* users read central rewards only */ }
+      try { await withTimeout(saveRewardsFn({ data: { token, rewards: get().rewards } })); } catch { /* users read central rewards only */ }
       rewardsMigratedFor = token;
     }
-    const rewards = await listRewardsFn({ data: { token } });
+    const rewards = await withTimeout(listRewardsFn({ data: { token } }));
     if (await cloudToken() !== token || generation !== financialCacheGeneration) return;
     set(s => ({ ...s, rewards }));
     const hns = await import("@/lib/holdings.functions");
     const { listInvestments } = await import("./investments.functions");
-    const [pay, bal, earnings, , hld] = await Promise.all([
+    const [pay, bal, earnings, , hld] = await withTimeout(Promise.all([
       fns.listPayments({ data: { token } }),
       fns.listBalances({ data: { token } }),
       fns.listAdminEarnings({ data: { token } }),
@@ -483,7 +483,7 @@ export async function pullServer() {
         }
       }),
       hns.listHoldingsFn({ data: { token } }),
-    ]);
+    ]));
     if (await cloudToken() !== token || generation !== financialCacheGeneration) return;
     if (hld.ok) {
       serverHoldings.clear();

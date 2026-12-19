@@ -29,7 +29,7 @@ import { useDashboardMessage } from "@/lib/dashboard-message";
 import { Button } from "@/components/ui/button";
 import { useDisplayCurrency } from "@/lib/currency-store";
 import { useTradeApprovalSync } from "@/lib/trade-approval";
-import { activeInvestmentCapital, mainBalance, useUserFinancialSnapshot } from "@/lib/user-financials";
+import { activeInvestmentCapital, emptyFinancialSnapshot, mainBalance, useUserFinancialSnapshot } from "@/lib/user-financials";
 
 // Lazy-loaded components
 const DashboardOverview = lazy(() => import("@/components/DashboardOverview").then(m => ({ default: m.DashboardOverview })));
@@ -105,7 +105,7 @@ function Dashboard() {
   const [accountView, setAccountView] = useState<AccountView>("profile");
   const { setBalance } = useWallet(session?.email ?? "");
   const financial = useUserFinancialSnapshot(session?.email ?? "");
-  const financialSnapshot = financial.snapshot;
+  const financialSnapshot = financial.snapshot ?? emptyFinancialSnapshot(session?.email ?? "");
   const balance = mainBalance(financialSnapshot);
   const profitBalance = financialSnapshot?.profitBalance ?? 0;
   const activeInvestedCapital = activeInvestmentCapital(financialSnapshot);
@@ -152,21 +152,6 @@ function Dashboard() {
     logout();
     setSession(null);
     navigate({ to: "/login", replace: true });
-  }
-
-  if (financial.loading && !financialSnapshot) {
-    return <main className="grid min-h-screen place-items-center p-6 text-sm text-muted-foreground" role="status">Loading live financial data…</main>;
-  }
-  if (!financialSnapshot || financial.error) {
-    return <main className="grid min-h-screen place-items-center p-6">
-      <section className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 text-center">
-        <p className="text-sm text-destructive" role="alert">{financial.error || "Live financial data is unavailable."}</p>
-        <div className="flex justify-center gap-2">
-          <Button variant="outline" onClick={() => void financial.refresh()}>Retry</Button>
-          <Button onClick={signOut}>Sign out</Button>
-        </div>
-      </section>
-    </main>;
   }
 
   const pageTheme = tab === "account"
@@ -228,9 +213,15 @@ function Dashboard() {
       </div>
 
       <main className="user-panel-main mx-auto max-w-[1680px] space-y-4 px-4 pt-4 md:px-6">
+        {financial.error && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm">
+            <span className="text-destructive">{financial.error}</span>
+            <Button size="sm" variant="outline" onClick={() => void financial.refresh()}>Retry</Button>
+          </div>
+        )}
         {tab === "home" && (
           <Suspense fallback={<PanelSkeleton />}>
-            <DashboardOverview email={session.email} name={session.name} accountId={financialSnapshot.account.data.referralCode?.toString() ?? "—"} balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} available={available} currency={currency} fxRate={fxRate} hidden={hideBalance} onCurrency={setCurrency} onHide={() => setHideBalance(v => !v)} markets={liveMarkets} financialSnapshot={financialSnapshot} onNavigate={(next, mode) => { if (mode) setWalletMode(mode); if (next === "account") setAccountView("membership"); setTab(next); }} />
+            <DashboardOverview loading={financial.loading} email={session.email} name={session.name} accountId={financialSnapshot.account.data.referralCode?.toString() ?? "—"} balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} available={available} currency={currency} fxRate={fxRate} hidden={hideBalance} onCurrency={setCurrency} onHide={() => setHideBalance(v => !v)} markets={liveMarkets} financialSnapshot={financialSnapshot} onNavigate={(next, mode) => { if (mode) setWalletMode(mode); if (next === "account") setAccountView("membership"); setTab(next); }} />
           </Suspense>
         )}
 

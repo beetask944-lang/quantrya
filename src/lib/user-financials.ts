@@ -4,9 +4,94 @@ import { subscribeFinancialChanges } from "./financial-live";
 import { assetRequestKind } from "./investment-policy";
 import { getUserFinancialSnapshot, type UserFinancialSnapshot } from "./user-financials.functions";
 import { effectiveMainBalance } from "./financial-amounts";
+import { withTimeout } from "./async";
 
 const POLL_MS = 5000;
 const normalizeEmail = (email: string) => email.toLowerCase().trim();
+const CACHE_PREFIX = "quantyra-financial-summary:";
+const FETCH_TIMEOUT_MS = 12_000;
+
+function isSnapshot(value: unknown, email: string): value is UserFinancialSnapshot {
+  if (!value || typeof value !== "object") return false;
+  const snapshot = value as Partial<UserFinancialSnapshot>;
+  return snapshot.email === email
+    && snapshot.account?.email === email
+    && typeof snapshot.balance === "number"
+    && typeof snapshot.profitBalance === "number"
+    && Array.isArray(snapshot.investments)
+    && Array.isArray(snapshot.payments)
+    && Array.isArray(snapshot.ledger)
+    && Array.isArray(snapshot.earningsLedger)
+    && Array.isArray(snapshot.profitTransfers)
+    && Array.isArray(snapshot.holdings)
+    && Array.isArray(snapshot.trades);
+}
+
+function cacheKey(email: string) {
+  return `${CACHE_PREFIX}${normalizeEmail(email)}`;
+}
+
+export function readCachedFinancialSnapshot(email: string): UserFinancialSnapshot | null {
+  if (typeof window === "undefined") return null;
+  const key = normalizeEmail(email);
+  if (!key) return null;
+  try {
+    const raw = sessionStorage.getItem(cacheKey(key));
+    if (!raw) return null;
+    const value = JSON.parse(raw) as unknown;
+    return isSnapshot(value, key) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedFinancialSnapshot(email: string, snapshot: UserFinancialSnapshot) {
+  if (typeof window === "undefined") return;
+  const key = normalizeEmail(email);
+  if (!key || !isSnapshot(snapshot, key)) return;
+  try {
+    sessionStorage.setItem(cacheKey(key), JSON.stringify(snapshot));
+  } catch {
+    // Session storage can be unavailable or full; the live snapshot remains authoritative.
+  }
+}
+
+export function clearCachedFinancialSnapshots() {
+  if (typeof window === "undefined") return;
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index--) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith(CACHE_PREFIX)) sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Storage can be unavailable; auth state still clears in-memory caches.
+  }
+}
+
+export function emptyFinancialSnapshot(email: string): UserFinancialSnapshot {
+  const key = normalizeEmail(email);
+  return {
+    email: key,
+    account: {
+      email: key,
+      username: "",
+      phone: null,
+      role: "user",
+      status: "active",
+      created_at: "",
+      data: {},
+    },
+    balance: 0,
+    profitBalance: 0,
+    investments: [],
+    payments: [],
+    ledger: [],
+    earningsLedger: [],
+    profitTransfers: [],
+    holdings: [],
+    trades: [],
+  };
+}
 
 export function activeInvestmentCapital(snapshot: UserFinancialSnapshot | null): number {
   if (!snapshot) return 0;
@@ -51,13 +136,17 @@ export function useUserFinancialSnapshot(email: string) {
         : { email: key, snapshot: null, loading: true, error: "" },
     );
     try {
-      const snapshot = await getUserFinancialSnapshot({ data: { token } });
+      const snapshot = await withTimeout(
+        getUserFinancialSnapshot({ data: { token } }),
+        FETCH_TIMEOUT_MS,
+      );
       if (
         requestSequence.current !== requestId ||
         getCloudToken() !== token ||
         normalizeEmail(snapshot.email) !== key
       )
         return;
+      writeCachedFinancialSnapshot(key, snapshot);
       setState({ email: key, snapshot, loading: false, error: "" });
     } catch (cause) {
       if (requestSequence.current !== requestId || getCloudToken() !== token) return;
@@ -103,9 +192,11 @@ export function useUserFinancialSnapshot(email: string) {
   }, [key, refresh]);
 
   const current = state.email === key ? state : null;
+  const cached = readCachedFinancialSnapshot(key);
+  const snapshot = current?.snapshot ?? cached;
   return {
-    snapshot: current?.snapshot ?? null,
-    loading: current?.loading ?? Boolean(key),
+    snapshot,
+    loading: (current?.loading ?? Boolean(key)) && !snapshot,
     error: current?.error ?? "",
     refresh,
   };

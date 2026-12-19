@@ -9,12 +9,13 @@ import { MembershipBadge } from "@/components/MembershipPanel";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ProfitBalancePanel } from "@/components/ProfitBalancePanel";
 import type { UserFinancialSnapshot } from "@/lib/user-financials.functions";
+import { Skeleton } from "@/components/ui/skeleton";
 import { isAdminBalanceAdjustment } from "@/lib/financial-amounts";
 
 type Destination = "trade" | "wallet" | "portfolio" | "lock" | "autoinvest" | "account";
 type Props = {
   email: string; name: string; accountId: string; balance: number; profitBalance: number; activeInvestedCapital: number; available: number;
-  currency: DisplayCurrency; fxRate: number; hidden: boolean;
+  currency: DisplayCurrency; fxRate: number; hidden: boolean; loading?: boolean;
   onCurrency: (currency: DisplayCurrency) => void; onHide: () => void;
   onNavigate: (destination: Destination, mode?: "deposit" | "withdraw") => void;
   markets: Instrument[]; financialSnapshot: UserFinancialSnapshot;
@@ -25,7 +26,7 @@ const allocationColors: Record<string, string> = {
 };
 const labels: Record<string, string> = { forex: "Forex", crypto: "Crypto", commodities: "Commodities", stocks: "Stocks" };
 
-export function DashboardOverview({ email, name, accountId, balance, profitBalance, activeInvestedCapital, available, currency, fxRate, hidden, onCurrency, onHide, onNavigate, markets, financialSnapshot }: Props) {
+export function DashboardOverview({ email, name, accountId, balance, profitBalance, activeInvestedCapital, available, currency, fxRate, hidden, loading = false, onCurrency, onHide, onNavigate, markets, financialSnapshot }: Props) {
   const [copied, setCopied] = useState(false);
   const openInvestments = financialSnapshot.investments.filter(row => row.status === "active" || row.status === "pending");
   const [transferOpen, setTransferOpen] = useState(false);
@@ -113,8 +114,8 @@ export function DashboardOverview({ email, name, accountId, balance, profitBalan
             <Button size="icon" variant="ghost" className="overview-currency size-7" aria-label={hidden ? "Show balance" : "Hide balance"} title={hidden ? "Show balance" : "Hide balance"} onClick={onHide}>{hidden ? <Eye /> : <EyeOff />}</Button>
           </div>
         </div>
-        <p className="overview-heading overview-balance mt-3 tabular-nums">{money(balance)}</p>
-        <p className="mt-1 text-xs opacity-80">{money(available)} available</p>
+        {loading ? <Skeleton className="mt-3 h-9 w-40 bg-primary-foreground/20" /> : <p className="overview-heading overview-balance mt-3 tabular-nums">{money(balance)}</p>}
+        {loading ? <Skeleton className="mt-2 h-4 w-28 bg-primary-foreground/20" /> : <p className="mt-1 text-xs opacity-80">{money(available)} available</p>}
         <div className="mt-5 flex gap-2">
           <Button className="overview-deposit h-10 px-5 font-semibold" onClick={() => onNavigate("wallet", "deposit")}>Deposit</Button>
           <Button variant="outline" className="overview-withdraw h-10 px-5 font-semibold" onClick={() => onNavigate("wallet", "withdraw")}>Withdraw</Button>
@@ -122,13 +123,13 @@ export function DashboardOverview({ email, name, accountId, balance, profitBalan
       </article>
       <article className="overview-portfolio min-w-0 rounded-lg p-4 md:p-5">
         <p className="text-xs font-medium opacity-90">Portfolio value</p>
-        <p className="overview-heading overview-stat mt-1 tabular-nums">{money(portfolioValue)}</p>
-        <p className="mt-1 text-xs opacity-90">{money(activeInvestedCapital)} invested</p>
+        {loading ? <Skeleton className="mt-2 h-8 w-36 bg-primary-foreground/20" /> : <p className="overview-heading overview-stat mt-1 tabular-nums">{money(portfolioValue)}</p>}
+        {loading ? <Skeleton className="mt-2 h-4 w-24 bg-primary-foreground/20" /> : <p className="mt-1 text-xs opacity-90">{money(activeInvestedCapital)} invested</p>}
         <p className="mt-4 hidden text-xs md:block">{openInvestments.length} open or pending investments · {financialSnapshot.holdings.length} holdings</p>
       </article>
       <article className="overview-gain min-w-0 rounded-lg p-4 md:p-5">
         <p className="text-xs font-medium opacity-90">Profit Balance</p>
-        <p className="overview-heading overview-stat mt-1 tabular-nums">{money(profitBalance)}</p>
+        {loading ? <Skeleton className="mt-2 h-8 w-36 bg-primary-foreground/20" /> : <p className="overview-heading overview-stat mt-1 tabular-nums">{money(profitBalance)}</p>}
         <p className="mt-1 flex items-center gap-1 text-xs opacity-90"><TrendingUp className="size-3" />Realized profit · separate from Main Balance</p>
         <Button size="sm" variant="secondary" className="mt-3 h-8" onClick={() => setTransferOpen(true)}>Transfer to Main Balance</Button>
       </article>

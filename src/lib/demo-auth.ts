@@ -478,6 +478,7 @@ function clearFinancialCachesForAuthChange() {
     import("./holdings-store").then(module => module.clearHoldingsCache()),
     import("./asset-history").then(module => module.clearActivityCache()),
     import("./admin-store").then(module => module.clearUserFinancialCache()),
+    import("./user-financials").then(module => module.clearCachedFinancialSnapshots()),
   ]).catch(error => {
     console.warn("Could not clear cached financial data", error instanceof Error ? error.message : "Unknown error");
   });
