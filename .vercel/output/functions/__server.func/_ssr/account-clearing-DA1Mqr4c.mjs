@@ -1,0 +1,1 @@
+import{d as a}from"./super-admin-B7O-TUh9.mjs";var r=t=>t.toLowerCase().trim();function c(t){const e=[...new Set(t.map(r))];if(!e.length||e.length>500||e.some(n=>!n||a(n)))throw new Error("Select deleted user accounts only.");return e}function l(t,e){const n=new Set(e.map(r));return t.filter(o=>!n.has(r(o.email)))}export{c as a,l as i};

@@ -1,0 +1,1 @@
+import{defaultThrowOnError as o,useBaseQuery as u}from"./tanstack__react-query.mjs";import{QueryObserver as t}from"./tanstack__query-core.mjs";function a(r,e){return u({...r,enabled:!0,suspense:!0,throwOnError:o,placeholderData:void 0},t,e)}export{a as useSuspenseQuery};

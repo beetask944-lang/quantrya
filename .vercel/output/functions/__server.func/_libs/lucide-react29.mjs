@@ -1,0 +1,1 @@
+import{createLucideIcon as e}from"./lucide-react.mjs";var o=[["circle",{cx:"12",cy:"12",r:"10",key:"1mglay"}],["path",{d:"M12 16v-4",key:"1dtifu"}],["path",{d:"M12 8h.01",key:"e9boi3"}]],r=e("info",o);export{r as Info};

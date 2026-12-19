@@ -1,0 +1,1 @@
+import{createLucideIcon as e}from"./lucide-react.mjs";var r=[["path",{d:"M17 7 7 17",key:"15tmo1"}],["path",{d:"M17 17H7V7",key:"1org7z"}]],a=e("arrow-down-left",r),o=[["circle",{cx:"12",cy:"12",r:"10",key:"1mglay"}],["path",{d:"M8 12h8",key:"1wcyev"}],["path",{d:"M12 8v8",key:"napkw2"}]],t=e("circle-plus",o);export{a as ArrowDownLeft,t as CirclePlus};

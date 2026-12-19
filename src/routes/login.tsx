@@ -3,7 +3,7 @@ import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-r
 import { useEffect, useState } from "react";
 import { signIn, loginWithBiometric } from "@/lib/demo-auth";
 import { FingerprintScanner, FaceScanner } from "@/components/BiometricPrompt";
-import { Lock, Fingerprint, ScanFace, Mail } from "lucide-react";
+import { Lock, Fingerprint, ScanFace, Mail, MailCheck } from "lucide-react";
 import { PasswordInput } from "@/components/PasswordInput";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,7 @@ export const Route = createFileRoute("/login")({
 });
 
 type Method = "password" | "fingerprint" | "face";
-type LoginView = "sign-in" | "reset";
+type LoginView = "sign-in" | "reset" | "reset-sent";
 
 function LoginPage() {
   const navigate = useNavigate();
@@ -75,6 +75,10 @@ function LoginPage() {
 
   async function sendResetLink(e: React.FormEvent) {
     e.preventDefault();
+    await requestResetLink();
+  }
+
+  async function requestResetLink() {
     if (pending) return;
     setErr(null);
     setResetNotice("");
@@ -87,7 +91,10 @@ function LoginPage() {
         setErr(result.error);
         return;
       }
-      setResetNotice("If an account exists for that email, a password reset link has been sent. Please check your inbox and spam folder.");
+      if (view === "reset-sent") {
+        setResetNotice("A new password reset link has been sent.");
+      }
+      setView("reset-sent");
     } catch {
       setErr("Could not send a reset link. Please try again.");
     } finally {
@@ -128,11 +135,34 @@ function LoginPage() {
             <Button type="submit" disabled={pending} className="auth-submit">
               {pending ? "Sending…" : "Send reset link"}
             </Button>
-            {resetNotice && <p role="status" className="text-sm text-primary">{resetNotice}</p>}
             {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
             <button type="button" onClick={() => { setView("sign-in"); setErr(null); setResetNotice(""); }}
               className="w-full text-sm font-semibold text-primary hover:underline">Back to Sign In</button>
           </form>
+        ) : view === "reset-sent" ? (
+          <div className="space-y-4 text-center">
+            <div className="mx-auto flex size-20 items-center justify-center rounded-full bg-primary/10">
+              <MailCheck className="size-10 text-primary" />
+            </div>
+            <div>
+              <h2 className="text-2xl font-bold">Check your email</h2>
+              <p className="mt-2 text-sm text-muted-foreground">
+                We sent a password reset link to <strong className="text-foreground">{resetEmail}</strong>.
+                Please check your inbox and spam folder.
+              </p>
+            </div>
+            <a href="mailto:" className="auth-submit flex items-center justify-center rounded-md">
+              Open email app
+            </a>
+            <button type="button" onClick={requestResetLink} disabled={pending}
+              className="w-full text-sm font-semibold text-primary hover:underline disabled:opacity-50">
+              {pending ? "Sending…" : "Resend reset link"}
+            </button>
+            {resetNotice && <p role="status" className="text-sm text-primary">{resetNotice}</p>}
+            {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
+            <button type="button" onClick={() => { setView("sign-in"); setErr(null); setResetNotice(""); }}
+              className="w-full text-sm font-semibold text-primary hover:underline">Back to Sign In</button>
+          </div>
         ) : (
           <>
         <div className="mb-4 grid grid-cols-3 gap-1.5">

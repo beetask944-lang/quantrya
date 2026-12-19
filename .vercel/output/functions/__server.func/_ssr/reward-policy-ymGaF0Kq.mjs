@@ -1,0 +1,1 @@
+var t=["bonus","cashback","referral","loyalty","promo","profit"];function i(r,o){if(!r||r.role!=="admin"&&r.email.trim().toLowerCase()!==o.trim().toLowerCase())throw new Error("Not authorised.")}function e(r,o){if(r!=="assigned")return 0;if(!Number.isFinite(o)||o<=0)throw new Error("Invalid reward amount.");return Math.round(o*100)/100}export{t as i,i as o,e as t};

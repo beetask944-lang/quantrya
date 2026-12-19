@@ -1,0 +1,1 @@
+async function o(t,r=12e3){let e;try{return await Promise.race([t,new Promise((i,a)=>{e=setTimeout(()=>a(new Error("Request timed out. Please try again.")),r)})])}finally{e&&clearTimeout(e)}}export{o};

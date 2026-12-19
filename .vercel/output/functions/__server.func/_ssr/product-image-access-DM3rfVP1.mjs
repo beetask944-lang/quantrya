@@ -1,0 +1,1 @@
+function e(n){const t=n.startsWith("storage:")?n.slice(8):null;return t&&/^products\/[a-z0-9-]+\.(png|jpg|webp)$/.test(t)?t:null}function p(n){return/^\/images\/[a-z0-9/_-]+\.(?:avif|jpe?g|png|svg|webp)$/i.test(n)?n:""}function o(n){const t=e(n);return t?`/api/public/product-image?path=${encodeURIComponent(t)}`:p(n)}export{e,o as p};

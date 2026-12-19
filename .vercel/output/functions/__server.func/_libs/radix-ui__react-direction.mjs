@@ -1,0 +1,1 @@
+import{__toESM as o}from"../_runtime.mjs";import{require_react as i}from"./react.mjs";import{require_jsx_runtime as n}from"./react2.mjs";var t=o(i(),1),s=n(),a=Object.defineProperty,m=(r,e)=>a(r,"name",{value:e,configurable:!0}),_={LTR:"ltr",RTL:"rtl"},c=t.createContext(void 0);function u(r){const e=t.useContext(c);return r||e||_.LTR}m(u,"useDirection");export{u as useDirection};

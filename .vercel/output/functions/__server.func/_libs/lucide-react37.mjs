@@ -1,0 +1,1 @@
+import{createLucideIcon as e}from"./lucide-react.mjs";var a=[["path",{d:"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7",key:"132q7q"}],["rect",{x:"2",y:"4",width:"20",height:"16",rx:"2",key:"izxlao"}]],r=e("mail",a);export{r as Mail};
