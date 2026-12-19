@@ -520,11 +520,10 @@ function WithdrawPage({ balance, email, name }: { balance: number; email: string
       <div className="rounded-2xl bg-card border border-border p-5">
         <h3 className="font-bold inline-flex items-center gap-2"><Info className="size-4 text-primary" /> Withdrawal information</h3>
         <ul className="mt-2 text-sm text-muted-foreground space-y-2">
-          <li>Pending</li>
-          <li>Funds are deducted when the withdrawal is completed</li>
-          <li>Submit a withdrawal request at any time</li>
+          <li>Withdrawal requests are processed immediately and funds are deducted from your Main Balance pending approval.</li>
+          <li>If a withdrawal is rejected, your funds will be automatically returned to your Main Balance.</li>
           <li>Minimum withdrawal amount: $50</li>
-          <li>A $5 fee applies to all withdrawals</li>
+          <li>A 1% fee applies to all withdrawals.</li>
         </ul>
       </div>
     </div>

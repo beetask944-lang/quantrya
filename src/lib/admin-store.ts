@@ -746,8 +746,18 @@ export const adminActions = {
         }
         const decidedAt = new Date().toISOString().slice(0, 16).replace("T", " ");
         const res = await decidePaymentFn({ data: { token: await cloudToken(), id, ok, decidedAt } });
-        if (!res.ok) { const { toast } = await import("sonner"); toast.error(res.error); }
-        else notifyFinancialChange();
+        if (!res.ok) { 
+          const { toast } = await import("sonner"); 
+          toast.error(res.error); 
+        }
+        else {
+          notifyFinancialChange();
+          // After success, update local state status
+          set(s => ({
+            ...s,
+            payments: s.payments.map(x => x.id === id ? { ...x, status: ok ? "approved" : "rejected" } : x)
+          }));
+        }
       } catch { /* ignore */ }
       await pullServer();
       const { refreshBalance } = await import("@/lib/wallet-store");
