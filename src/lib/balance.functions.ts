@@ -5,6 +5,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { directWalletChangeAllowed } from "./investment-policy";
+import { effectiveMainBalance } from "./financial-amounts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 async function db(): Promise<any> {
@@ -120,7 +121,11 @@ export const getBalance = createServerFn({ method: "POST" })
         console.error("Could not load Main Balance", "Invalid financial snapshot balance.");
         return { ok: false as const, error: "Could not load Main Balance." };
       }
-      return { ok: true as const, exists: true, balance };
+      return {
+        ok: true as const,
+        exists: true,
+        balance: effectiveMainBalance(snapshot as Parameters<typeof effectiveMainBalance>[0]),
+      };
     }
     const { data: row } = await (await db()).from("platform_wallets").select("balance").eq("email", email).maybeSingle();
     return { ok: true as const, exists: !!row, balance: Number(row?.balance ?? 0) };

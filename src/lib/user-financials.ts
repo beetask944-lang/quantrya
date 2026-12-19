@@ -3,6 +3,7 @@ import { getCloudToken, getSession } from "./demo-auth";
 import { subscribeFinancialChanges } from "./financial-live";
 import { assetRequestKind } from "./investment-policy";
 import { getUserFinancialSnapshot, type UserFinancialSnapshot } from "./user-financials.functions";
+import { effectiveMainBalance } from "./financial-amounts";
 
 const POLL_MS = 5000;
 const normalizeEmail = (email: string) => email.toLowerCase().trim();
@@ -14,6 +15,10 @@ export function activeInvestmentCapital(snapshot: UserFinancialSnapshot | null):
     const amount = Number(row.data.amount);
     return total + (Number.isFinite(amount) ? amount : 0);
   }, 0);
+}
+
+export function mainBalance(snapshot: UserFinancialSnapshot | null): number {
+  return snapshot ? effectiveMainBalance(snapshot) : 0;
 }
 
 export function useUserFinancialSnapshot(email: string) {

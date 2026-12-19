@@ -132,7 +132,7 @@ export function ProfitBalancePanel({ email, balance, hidden = false }: Props) {
         return;
       }
       setAmount("");
-      setNotice("Transfer request submitted for administrator review.");
+      setNotice("Transfer request submitted for review.");
       notifyFinancialChange();
       void Promise.all([loadHistory(), refreshProfitBalance(owner)]);
     } catch (cause) {
@@ -167,7 +167,7 @@ export function ProfitBalancePanel({ email, balance, hidden = false }: Props) {
           <p role="alert" className="mt-4 text-sm font-semibold text-destructive">{policyError}</p>
         ) : transferAllowed ? (
           <p role="status" className="mt-4 text-sm font-semibold text-success">
-            Available to transfer{policy?.enabled ? " — enabled by your administrator." : " — transfer threshold reached."}
+            Available to transfer{policy?.enabled ? " — transfers enabled." : " — transfer threshold reached."}
           </p>
         ) : (
           <div role="status" className="mt-4 rounded-lg border border-border bg-muted/40 p-3 text-sm">
@@ -177,7 +177,7 @@ export function ProfitBalancePanel({ email, balance, hidden = false }: Props) {
                 Transfers unlock when your Profit Balance reaches {displayAmount(policy.limit)}. Current Profit Balance: {displayAmount(balance)}.
               </p>
             ) : (
-              <p className="mt-1 text-muted-foreground">Your administrator has not enabled transfers or set an unlock threshold.</p>
+              <p className="mt-1 text-muted-foreground">Transfers are currently unavailable — continue trading to unlock them.</p>
             )}
           </div>
         )}

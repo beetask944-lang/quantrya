@@ -120,7 +120,7 @@ export function KycPanel({ email, onBack }: { email: string; onBack: () => void 
     });
     if (!res.ok) { setMsg({ kind: "err", text: res.error }); return; }
     setKyc(getKyc(email));
-    setMsg({ kind: "ok", text: "Documents submitted. An admin will review shortly." });
+    setMsg({ kind: "ok", text: "Documents submitted. Verification is under review." });
   }
 
   const locked = kyc.status === "pending" || kyc.status === "approved";
@@ -140,7 +140,7 @@ export function KycPanel({ email, onBack }: { email: string; onBack: () => void 
             <h3 className="font-bold inline-flex items-center gap-2"><ShieldCheck className="size-4 text-primary" /> Verification status</h3>
             <p className="mt-1 text-sm text-muted-foreground">
               {kyc.required
-                ? "Your account administrator has made verification mandatory for this account."
+                ? "Verification is required for this account."
                 : "Verification is optional, but it unlocks higher withdrawal limits and faster payouts."}
             </p>
           </div>
@@ -277,7 +277,7 @@ export function KycPanel({ email, onBack }: { email: string; onBack: () => void 
 
       {kyc.status === "pending" && (
         <section className="rounded-2xl bg-card border border-border p-5 text-sm text-muted-foreground">
-          Submitted {kyc.submittedAt ? new Date(kyc.submittedAt).toLocaleString() : ""}. We'll notify you once an admin reviews your documents.
+          Submitted {kyc.submittedAt ? new Date(kyc.submittedAt).toLocaleString() : ""}. We'll notify you once your documents are reviewed.
         </section>
       )}
     </div>

@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { QuantyraMark } from "@/components/Logo";
 import { ImageWithFallback } from "@/components/ImageWithFallback";
-import { LegacyActivityArchive } from "@/components/LegacyActivityArchive";
 
 const OPEN_EVENT = "quantyra:open-live-chat";
 
@@ -152,7 +151,6 @@ export function LiveChatWidget() {
 
           {/* Body */}
           <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-card">
-            {session?.role === "user" && <LegacyActivityArchive email={session.email} section="chat" />}
             {messages.map(m => (
               <div key={m.id} className={`flex ${m.from === "user" ? "justify-end" : "justify-start"}`}>
                 <div

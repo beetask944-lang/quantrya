@@ -29,7 +29,7 @@ import { useDashboardMessage } from "@/lib/dashboard-message";
 import { Button } from "@/components/ui/button";
 import { useDisplayCurrency } from "@/lib/currency-store";
 import { useTradeApprovalSync } from "@/lib/trade-approval";
-import { activeInvestmentCapital, useUserFinancialSnapshot } from "@/lib/user-financials";
+import { activeInvestmentCapital, mainBalance, useUserFinancialSnapshot } from "@/lib/user-financials";
 
 // Lazy-loaded components
 const DashboardOverview = lazy(() => import("@/components/DashboardOverview").then(m => ({ default: m.DashboardOverview })));
@@ -106,7 +106,7 @@ function Dashboard() {
   const { setBalance } = useWallet(session?.email ?? "");
   const financial = useUserFinancialSnapshot(session?.email ?? "");
   const financialSnapshot = financial.snapshot;
-  const balance = financialSnapshot?.balance ?? 0;
+  const balance = mainBalance(financialSnapshot);
   const profitBalance = financialSnapshot?.profitBalance ?? 0;
   const activeInvestedCapital = activeInvestmentCapital(financialSnapshot);
   const { locked } = useFunds();

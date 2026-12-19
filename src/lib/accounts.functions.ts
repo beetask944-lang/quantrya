@@ -39,7 +39,7 @@ type Row = {
   created_at: string;
 };
 
-const SERVER_MANAGED_ACCOUNT_DATA_KEYS = ["profitTransferEnabled", "profitTransferLimit", "legacyHistoryArchive"] as const;
+const SERVER_MANAGED_ACCOUNT_DATA_KEYS = ["profitTransferEnabled", "profitTransferLimit"] as const;
 
 function preserveServerManagedAccountData(next: Record<string, any>, current: Record<string, any> | null | undefined) {
   const preserved = { ...next };
@@ -63,7 +63,6 @@ async function hash(email: string, password: string): Promise<string> {
 
 function toAccount(row: Row): CloudAccount {
   const profileData = { ...(row.data ?? {}) };
-  delete profileData.legacyHistoryArchive;
   return {
     ...profileData,
     email: row.email,

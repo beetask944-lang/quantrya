@@ -8,6 +8,7 @@ import { hasSufficientFunds } from "@/lib/funds-policy";
 import { ImageWithFallback } from "@/components/ImageWithFallback";
 import { ProfitBalancePanel } from "@/components/ProfitBalancePanel";
 import type { UserFinancialSnapshot } from "@/lib/user-financials.functions";
+import { isAdminBalanceAdjustment } from "@/lib/financial-amounts";
 
 type PayoutMethod = { id: string; label: string; address: string };
 
@@ -114,11 +115,16 @@ function TransactionHistory({ snapshot }: { snapshot: UserFinancialSnapshot }) {
     };
   });
   const adjustments = snapshot.ledger
-    .filter(entry => entry.kind !== "payment" && entry.kind !== "profit-transfer" && entry.kind !== "profit_transfer")
+    .filter(entry =>
+      entry.kind !== "payment"
+      && entry.kind !== "profit-transfer"
+      && entry.kind !== "profit_transfer"
+      && !isAdminBalanceAdjustment(entry.kind),
+    )
     .map(entry => ({
       id: `ledger-${entry.id}`,
       category: "adjustment",
-      title: entry.kind === "admin" ? "Admin balance adjustment" : `${entry.kind.replace(/[-_]/g, " ")} balance change`,
+      title: `${entry.kind.replace(/[-_]/g, " ")} balance change`,
       amount: entry.delta,
       status: "approved",
       date: entry.created_at,
@@ -126,7 +132,11 @@ function TransactionHistory({ snapshot }: { snapshot: UserFinancialSnapshot }) {
       payment: undefined,
     }));
   const earningsAdjustments = snapshot.earningsLedger
-    .filter(entry => entry.kind !== "profit-transfer" && entry.kind !== "profit_transfer")
+    .filter(entry =>
+      entry.kind !== "profit-transfer"
+      && entry.kind !== "profit_transfer"
+      && !isAdminBalanceAdjustment(entry.kind),
+    )
     .map(entry => ({
       id: `earnings-${entry.id}`,
       category: "adjustment",

@@ -9,6 +9,7 @@ import { MembershipBadge } from "@/components/MembershipPanel";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ProfitBalancePanel } from "@/components/ProfitBalancePanel";
 import type { UserFinancialSnapshot } from "@/lib/user-financials.functions";
+import { isAdminBalanceAdjustment } from "@/lib/financial-amounts";
 
 type Destination = "trade" | "wallet" | "portfolio" | "lock" | "autoinvest" | "account";
 type Props = {
@@ -57,9 +58,14 @@ export function DashboardOverview({ email, name, accountId, balance, profitBalan
         destination: "wallet" as Destination,
       };
     }),
-    ...financialSnapshot.ledger.filter(entry => entry.kind !== "payment" && entry.kind !== "profit-transfer" && entry.kind !== "profit_transfer").map(entry => ({
+    ...financialSnapshot.ledger.filter(entry =>
+      entry.kind !== "payment"
+      && entry.kind !== "profit-transfer"
+      && entry.kind !== "profit_transfer"
+      && !isAdminBalanceAdjustment(entry.kind),
+    ).map(entry => ({
       id: `ledger-${entry.id}`,
-      title: entry.kind === "admin" ? "Balance adjustment" : entry.kind.replace(/[-_]/g, " "),
+      title: entry.kind.replace(/[-_]/g, " "),
       date: entry.created_at,
       detail: entry.ref ?? "Wallet ledger",
       amount: entry.delta,
@@ -178,7 +184,7 @@ export function DashboardOverview({ email, name, accountId, balance, profitBalan
       <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto rounded-lg">
         <DialogHeader>
           <DialogTitle>Transfer Profit Balance</DialogTitle>
-          <DialogDescription>Requests are reviewed by an administrator. Approved transfers move to Main Balance.</DialogDescription>
+          <DialogDescription>Requests are under review. Approved transfers move to Main Balance.</DialogDescription>
         </DialogHeader>
         <ProfitBalancePanel email={email} balance={profitBalance} hidden={hidden} />
       </DialogContent>

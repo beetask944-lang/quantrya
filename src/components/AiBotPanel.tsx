@@ -152,7 +152,7 @@ export function AiBotPanel({ balance, onSpend, initialMarket }: { balance: numbe
 
   function start() {
     const a = parseFloat(amount);
-    if (!cfg.enabled) { setMsg("The AI bot is currently disabled by the administrator."); return; }
+    if (!cfg.enabled) { setMsg("The AI bot is currently unavailable."); return; }
     if (picked.length === 0) { setMsg("Choose at least one market for the bot to trade."); return; }
     if (isNaN(a) || a < MIN_TRADE) { setMsg(`Minimum bot allocation is USD ${MIN_TRADE}.`); return; }
     if (!hasSufficientFunds(a, balance)) { setMsg("Insufficient balance — deposit first."); return; }
@@ -184,7 +184,7 @@ export function AiBotPanel({ balance, onSpend, initialMarket }: { balance: numbe
       <div className="mt-4 rounded-xl border border-dashed border-border p-6 text-center">
         <Bot className="size-8 mx-auto text-muted-foreground" />
         <p className="mt-2 font-semibold">AI Bot trading is currently unavailable</p>
-        <p className="mt-1 text-sm text-muted-foreground">The administrator has not enabled the AI trading bot yet. Please check back later.</p>
+        <p className="mt-1 text-sm text-muted-foreground">The AI trading bot is not available yet. Please check back later.</p>
       </div>
     );
   }

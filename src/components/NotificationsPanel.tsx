@@ -3,6 +3,7 @@ import { Bell, CheckCheck, Megaphone, Newspaper, Gift, Wrench, TriangleAlert, Pi
 import {
   useNotifications, noticeActions, noticeTimeAgo, NOTICE_LABEL, type NoticeKind,
 } from "@/lib/notifications-store";
+import { clientFriendlyText } from "@/lib/financial-amounts";
 
 const ICONS: Record<NoticeKind, React.ReactNode> = {
   news: <Newspaper className="size-5" />,
@@ -71,8 +72,8 @@ export function NotificationsPanel() {
                   {n.pinned && <Pin className="size-3 text-muted-foreground" />}
                   {!isRead && <span className="size-2 rounded-full bg-destructive" />}
                 </span>
-                <span className={`block mt-0.5 ${isRead ? "font-semibold" : "font-bold"}`}>{n.title}</span>
-                <span className={`block text-sm text-muted-foreground mt-1 ${isOpen ? "" : "line-clamp-2"}`}>{n.body}</span>
+                <span className={`block mt-0.5 ${isRead ? "font-semibold" : "font-bold"}`}>{clientFriendlyText(n.title)}</span>
+                <span className={`block text-sm text-muted-foreground mt-1 ${isOpen ? "" : "line-clamp-2"}`}>{clientFriendlyText(n.body)}</span>
                 <span className="block text-xs text-muted-foreground mt-2">{noticeTimeAgo(n.at)}</span>
               </span>
             </button>

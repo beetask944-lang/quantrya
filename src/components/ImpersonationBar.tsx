@@ -36,7 +36,7 @@ export function ImpersonationBar() {
           onClick={exit}
           className="ml-auto inline-flex items-center gap-1 rounded-full bg-background text-foreground px-3 py-1 font-semibold shrink-0"
         >
-          <LogOut className="size-3.5" /> Back to admin
+          <LogOut className="size-3.5" /> Back to control panel
         </button>
       </div>
     </div>
