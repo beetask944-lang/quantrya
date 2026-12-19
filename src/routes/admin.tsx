@@ -8,6 +8,7 @@ import {
   LayoutDashboard, Users, ShieldCheck, Wallet, LineChart, Settings, Activity,
   MessagesSquare, LogOut, Menu, X, Users2, ScanFace, Bell, Bot, Landmark,
 } from "lucide-react";
+import { clearAdminUnreadChatCount, useAdminUnreadChatCount } from "@/lib/admin-chat-unread";
 
 export const Route = createFileRoute("/admin")({
   head: () => ({ meta: [
@@ -47,6 +48,7 @@ function AdminLayout() {
       : "admin-shell-default";
   const [session, setSession] = useState<Session | null>(null);
   const [open, setOpen] = useState(false);
+  const unreadChatCount = useAdminUnreadChatCount(!isLogin);
 
   useEffect(() => {
     if (isLogin) return;
@@ -58,7 +60,7 @@ function AdminLayout() {
   if (isLogin) return <Outlet />;
   if (!session) return null;
 
-  function signOut() { logout(); setSession(null); navigate({ to: "/login", replace: true }); }
+  function signOut() { clearAdminUnreadChatCount(); logout(); setSession(null); navigate({ to: "/login", replace: true }); }
 
   return (
     <div className={`admin-shell ${shellTone} min-h-screen flex bg-muted/30`}>
@@ -84,7 +86,16 @@ function AdminLayout() {
               inactiveProps={{ className: "admin-nav-link-inactive" }}
               className="admin-nav-link flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors"
             >
-              <item.icon className="size-4" /> {item.label}
+              <item.icon className="size-4" />
+              <span className="flex-1">{item.label}</span>
+              {item.to === "/admin/live-chat" && unreadChatCount > 0 && (
+                <span
+                  aria-label={`${unreadChatCount} unread live chat message${unreadChatCount === 1 ? "" : "s"}`}
+                  className="grid min-w-5 h-5 place-items-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground"
+                >
+                  {unreadChatCount > 9 ? "9+" : unreadChatCount}
+                </span>
+              )}
             </Link>
           ))}
         </nav>

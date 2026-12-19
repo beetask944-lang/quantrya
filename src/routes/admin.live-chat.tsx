@@ -5,6 +5,7 @@ import { unreadChatCount } from "@/lib/chat-policy";
 import { ChatReadReceipt } from "@/components/ChatReadReceipt";
 import { Button } from "@/components/ui/button";
 import { ChatAttachmentView } from "@/components/ChatAttachmentView";
+import { markAdminChatRead } from "@/lib/admin-chat-unread";
 import { ChatComposer } from "@/components/ChatComposer";
 import { ChatText } from "@/components/ChatText";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -54,6 +55,10 @@ function LiveChatPage() {
   const active = activeId ? chat.conversations[activeId] : conversations[0];
   const activeKey = active?.id ?? null;
   useChatRead(active, "admin", true);
+
+  useEffect(() => {
+    if (active?.email) void markAdminChatRead(active.email);
+  }, [active?.email]);
 
   useEffect(() => {
     if (!activeId && conversations[0]) setActiveId(conversations[0].id);
@@ -106,7 +111,7 @@ function LiveChatPage() {
           {conversations.map(c => {
             const last = c.messages[c.messages.length - 1];
             return (
-              <Button variant="ghost" key={c.id} onClick={() => setActiveId(c.id)}
+              <Button variant="ghost" key={c.id} onClick={() => { setActiveId(c.id); void markAdminChatRead(c.email); }}
                 className={`block h-auto rounded-none w-full whitespace-normal text-left p-4 border-b border-border hover:bg-muted/50 ${activeKey === c.id ? "bg-muted/60" : ""}`}>
                 <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2">
                   <div className="font-medium text-sm min-w-0 break-words">{c.name}</div>

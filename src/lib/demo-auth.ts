@@ -781,7 +781,13 @@ export function getSession(): Session | null {
 
 const IMPERSONATION_KEY = "quantyra_admin_impersonation";
 
-export type Impersonation = { admin: Session; userEmail: string; startedAt: string };
+export type Impersonation = {
+  admin: Session;
+  adminToken?: string;
+  userToken?: string;
+  userEmail: string;
+  startedAt: string;
+};
 
 export function getImpersonation(): Impersonation | null {
   if (typeof window === "undefined") return null;
@@ -798,18 +804,36 @@ export function isImpersonating(): boolean {
 }
 
 /** Admin-only: swap the current session for the target user's session. */
-export function impersonateUser(email: string): { ok: true; session: Session } | { ok: false; error: string } {
+export async function impersonateUser(email: string): Promise<{ ok: true; session: Session } | { ok: false; error: string }> {
   if (typeof window === "undefined") return { ok: false, error: "Unavailable." };
   const admin = getSession();
   if (!admin || admin.role !== "admin") return { ok: false, error: "Only an admin can do this." };
+  const adminToken = getCloudToken();
+  if (!adminToken) return { ok: false, error: "Your session expired. Sign in again." };
   const target = findAccount(email);
   if (!target) return { ok: false, error: "Account not found." };
   if (target.role !== "user") return { ok: false, error: "That account is not a user account." };
-  const record: Impersonation = { admin, userEmail: target.email, startedAt: new Date().toISOString() };
-  localStorage.setItem(IMPERSONATION_KEY, JSON.stringify(record));
-  const s: Session = { email: target.email, role: "user", name: target.name };
-  localStorage.setItem(KEY, JSON.stringify(s));
-  return { ok: true, session: s };
+  try {
+    const { cloudImpersonateUser } = await import("@/lib/accounts.functions");
+    const result = await cloudImpersonateUser({ data: { token: adminToken, email: target.email } });
+    if (!result.ok) return { ok: false, error: result.error };
+    const account = result.account as unknown as Account;
+    const record: Impersonation = {
+      admin,
+      adminToken,
+      userToken: result.token,
+      userEmail: account.email,
+      startedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(IMPERSONATION_KEY, JSON.stringify(record));
+    setCloudToken(result.token);
+    const s: Session = { email: account.email, role: "user", name: account.name };
+    localStorage.setItem(KEY, JSON.stringify(s));
+    clearFinancialCachesForAuthChange();
+    return { ok: true, session: s };
+  } catch {
+    return { ok: false, error: "Could not start the user session. Please try again." };
+  }
 }
 
 /** Restore the parked admin session and end the visit. */
@@ -819,6 +843,8 @@ export function stopImpersonation(): Session | null {
   localStorage.removeItem(IMPERSONATION_KEY);
   if (!record) return null;
   localStorage.setItem(KEY, JSON.stringify(record.admin));
+  setCloudToken(record.adminToken);
+  clearFinancialCachesForAuthChange();
   return record.admin;
 }
 

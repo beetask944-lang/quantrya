@@ -7,6 +7,8 @@ import { Lock, Fingerprint, ScanFace, Mail } from "lucide-react";
 import { PasswordInput } from "@/components/PasswordInput";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
+import { useServerFn } from "@tanstack/react-start";
+import { requestPasswordReset } from "@/lib/accounts.functions";
 
 export const Route = createFileRoute("/login")({
   head: () => ({ meta: [
@@ -21,6 +23,7 @@ export const Route = createFileRoute("/login")({
 });
 
 type Method = "password" | "fingerprint" | "face";
+type LoginView = "sign-in" | "reset";
 
 function LoginPage() {
   const navigate = useNavigate();
@@ -31,6 +34,10 @@ function LoginPage() {
   const [password, setPassword] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [view, setView] = useState<LoginView>("sign-in");
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetNotice, setResetNotice] = useState("");
+  const requestReset = useServerFn(requestPasswordReset);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -63,6 +70,29 @@ function LoginPage() {
     } catch {
       setErr("Invalid email or password.");
     }
+
+  }
+
+  async function sendResetLink(e: React.FormEvent) {
+    e.preventDefault();
+    if (pending) return;
+    setErr(null);
+    setResetNotice("");
+    setPending(true);
+    try {
+      const result = await requestReset({
+        data: { email: resetEmail, origin: window.location.origin },
+      });
+      if (!result.ok) {
+        setErr(result.error);
+        return;
+      }
+      setResetNotice("If an account exists for that email, a password reset link has been sent. Please check your inbox and spam folder.");
+    } catch {
+      setErr("Could not send a reset link. Please try again.");
+    } finally {
+      setPending(false);
+    }
   }
 
   const tabs: { id: Method; label: string; icon: typeof Lock }[] = [
@@ -81,6 +111,30 @@ function LoginPage() {
           <Link to="/register" className="auth-tab">Sign Up</Link>
         </div>
 
+        {view === "reset" ? (
+          <form onSubmit={sendResetLink} className="space-y-4">
+            <div>
+              <h2 className="text-xl font-bold">Reset your password</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Enter your account email to receive a secure reset link.</p>
+            </div>
+            <div>
+              <label className="auth-label">Email address</label>
+              <div className="auth-field">
+                <Mail className="auth-input-icon size-4" />
+                <input type="email" value={resetEmail} onChange={e => { setResetEmail(e.target.value); setErr(null); setResetNotice(""); }}
+                  required autoComplete="email" placeholder="you@example.com" className="auth-input" />
+              </div>
+            </div>
+            <Button type="submit" disabled={pending} className="auth-submit">
+              {pending ? "Sending…" : "Send reset link"}
+            </Button>
+            {resetNotice && <p role="status" className="text-sm text-primary">{resetNotice}</p>}
+            {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
+            <button type="button" onClick={() => { setView("sign-in"); setErr(null); setResetNotice(""); }}
+              className="w-full text-sm font-semibold text-primary hover:underline">Back to Sign In</button>
+          </form>
+        ) : (
+          <>
         <div className="mb-4 grid grid-cols-3 gap-1.5">
           {tabs.map(t => (
             <Button key={t.id} variant="outline" size="sm" type="button" aria-pressed={method === t.id} onClick={() => { setMethod(t.id); setErr(null); }}
@@ -105,7 +159,11 @@ function LoginPage() {
           {method === "password" && (
             <>
               <div>
-                <label className="auth-label">Password</label>
+                <div className="flex items-center justify-between gap-3">
+                  <label className="auth-label">Password</label>
+                  <button type="button" onClick={() => { setView("reset"); setErr(null); setResetNotice(""); }}
+                    className="text-xs font-semibold text-primary hover:underline">Forgot password?</button>
+                </div>
                 <div className="auth-field">
                   <Lock className="auth-input-icon size-4" />
                   <PasswordInput value={password} onChange={setPassword} required autoComplete="current-password"
@@ -134,6 +192,8 @@ function LoginPage() {
 
           {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
         </form>
+          </>
+        )}
 
         <p className="mt-5 text-center text-sm text-muted-foreground">
           New here? <Link to="/register" className="auth-link">Open an account</Link>

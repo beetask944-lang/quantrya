@@ -15,6 +15,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { normalizeClearSelection } from "./account-clearing";
 import { isSuperAdmin } from "./super-admin";
 import { normalizeReferralCode, referralEligible, type ReferralPayment } from "./referral-policy";
+import { z } from "zod";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type CloudAccount = {
@@ -302,6 +303,39 @@ export const cloudSignOut = createServerFn({ method: "POST" })
     return { ok: true as const };
   });
 
+/** Admin-only: mint a real user session token for a target account. */
+export const cloudImpersonateUser = createServerFn({ method: "POST" })
+  .inputValidator((d: { token?: string; email: string }) => d)
+  .handler(async ({ data }) => {
+    const actor = await sessionOwner(data.token);
+    if (!actor || actor.role !== "admin" || !data.token) {
+      return { ok: false as const, error: "Not authorised." };
+    }
+    const db = await admin();
+    const email = data.email.toLowerCase().trim();
+    const { data: target, error } = await db
+      .from("platform_accounts")
+      .select("email,username,role,status,data")
+      .eq("email", email)
+      .maybeSingle();
+    if (error || !target || target.role !== "user" || target.status !== "active") {
+      return { ok: false as const, error: "User account not found or unavailable." };
+    }
+    const { data: session, error: sessionError } = await db
+      .from("platform_sessions")
+      .insert({ email: target.email, role: "user" })
+      .select("token")
+      .single();
+    if (sessionError || !session) {
+      return { ok: false as const, error: "Could not start the user session." };
+    }
+    return {
+      ok: true as const,
+      token: session.token as string,
+      account: toAccount(target as Row),
+    };
+  });
+
 export const cloudClearDeletedAccounts = createServerFn({ method: "POST" })
   .inputValidator((d: { token?: string; emails: string[] }) => ({ ...d, emails: normalizeClearSelection(d.emails) }))
   .handler(async ({ data }) => {
@@ -398,3 +432,102 @@ export const userUpdateOwnProfile = createServerFn({ method: "POST" })
     }
     return { ok: true as const, account: toAccount(result as Row) };
   });
+
+function resetOrigin(origin: string): string | null {
+    try {
+      const url = new URL(origin);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+      url.hash = "";
+      url.search = "";
+      return url.origin;
+    } catch {
+      return null;
+    }
+}
+
+/** Request a recovery link without revealing whether an account exists. */
+export const requestPasswordReset = createServerFn({ method: "POST" })
+    .inputValidator(z.object({
+      email: z.string().trim().email().max(254),
+      origin: z.string().min(1).max(2048),
+    }))
+    .handler(async ({ data }) => {
+      const origin = resetOrigin(data.origin);
+      if (!origin) return { ok: false as const, error: "Invalid recovery link origin." };
+      const rawToken = `${crypto.randomUUID()}${crypto.randomUUID().replace(/-/g, "")}`;
+      const db = await admin();
+      const { data: created, error } = await db.rpc("create_password_reset_token", {
+        _email: data.email.toLowerCase().trim(),
+        _raw_token: rawToken,
+      });
+      if (error) {
+        console.error("create_password_reset_token failed", error.message);
+        return { ok: false as const, error: "Could not send a reset link. Please try again." };
+      }
+      if (created !== true) {
+        return { ok: true as const };
+      }
+      const resetUrl = `${origin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+      const apiKey = process.env.RESEND_API_KEY;
+      const from = process.env.RESEND_FROM_EMAIL || "Quantyra <onboarding@resend.dev>";
+      if (!apiKey) {
+        console.error("RESEND_API_KEY is not configured.");
+        return { ok: false as const, error: "Could not send a reset link. Please try again." };
+      }
+      const html = `
+        <div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;color:#0f172a">
+          <h1 style="font-size:24px">Reset your Quantyra password</h1>
+          <p>We received a request to reset your account password. This link expires in 15 minutes.</p>
+          <p style="margin:28px 0"><a href="${resetUrl}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#16a34a;color:#fff;text-decoration:none;font-weight:bold">Reset password</a></p>
+          <p>If the button does not work, copy and paste this link:</p>
+          <p><a href="${resetUrl}">${resetUrl}</a></p>
+          <p style="color:#64748b;font-size:13px">If you did not request this, you can safely ignore this email.</p>
+        </div>
+      `;
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from,
+          to: [data.email.toLowerCase().trim()],
+          subject: "Reset your Quantyra password",
+          html,
+        }),
+      });
+      if (!response.ok) {
+        const detail = await response.text();
+        console.error("Resend password reset email failed", response.status, detail);
+        return { ok: false as const, error: "Could not send a reset link. Please try again." };
+      }
+      return { ok: true as const };
+    });
+
+/** Complete a password reset using a valid 15-minute recovery token. */
+export const resetPasswordWithToken = createServerFn({ method: "POST" })
+    .inputValidator(z.object({
+      token: z.string().trim().min(32).max(512),
+      newPassword: z.string().min(6).max(128),
+    }))
+    .handler(async ({ data }) => {
+      const db = await admin();
+      const { data: result, error } = await db.rpc("complete_password_reset", {
+        _raw_token: data.token,
+        _new_password: data.newPassword,
+      });
+      if (error) {
+        const message =
+          error.message.includes("INVALID_OR_EXPIRED_TOKEN") || error.message.includes("INVALID_RESET_TOKEN")
+            ? "This reset link is invalid or expired. Request a new one."
+            : error.message.includes("INVALID_PASSWORD")
+              ? "Password must be at least 6 characters."
+              : "Could not reset your password. Please try again.";
+        return { ok: false as const, error: message };
+      }
+      if (!result || typeof result !== "object" || Array.isArray(result)) {
+        return { ok: false as const, error: "Could not reset your password. Please try again." };
+      }
+      return { ok: true as const };
+    });

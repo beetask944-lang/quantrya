@@ -81,6 +81,35 @@ export const markChatSeenFn = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+export const adminGetUnreadChatCountFn = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ token: z.string().uuid() }))
+  .handler(async ({ data }) => {
+    const { db, actor } = await chatAccess(data.token);
+    if (actor?.role !== "admin") return { ok: false as const, error: "Not authorised." };
+    const { data: count, error } = await db.rpc("admin_get_unread_chat_count", {
+      _token: data.token,
+    });
+    if (error || typeof count !== "number") {
+      return { ok: false as const, error: "Could not load unread chat count." };
+    }
+    return { ok: true as const, count };
+  });
+
+export const adminMarkChatReadFn = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ token: z.string().uuid(), userEmail: z.string().trim().min(1).max(254) }))
+  .handler(async ({ data }) => {
+    const { db, actor } = await chatAccess(data.token);
+    if (actor?.role !== "admin") return { ok: false as const, error: "Not authorised." };
+    const { data: count, error } = await db.rpc("admin_mark_chat_read", {
+      _token: data.token,
+      _user_email: data.userEmail.toLowerCase().trim(),
+    });
+    if (error || typeof count !== "number") {
+      return { ok: false as const, error: "Could not mark chat messages read." };
+    }
+    return { ok: true as const, count };
+  });
+
 export const editChatMessageFn = createServerFn({ method: "POST" })
   .inputValidator(d => access.extend({ id: z.string().uuid(), text: z.string().trim().min(1).max(10000), originalText: z.string().max(10000) }).parse(d))
   .handler(async ({ data }) => {

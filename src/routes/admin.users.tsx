@@ -335,8 +335,8 @@ function UserDetail({
             </button>
           )}
           {status !== "deleted" && (
-            <button type="button" className="admin-user-secondary-action" onClick={() => {
-              const res = impersonateUser(account.email);
+            <button type="button" className="admin-user-secondary-action" onClick={async () => {
+              const res = await impersonateUser(account.email);
               if (!res.ok) { alert(res.error); return; }
               navigate({ to: "/dashboard" });
             }}>

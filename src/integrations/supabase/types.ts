@@ -516,6 +516,22 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      complete_password_reset: {
+        Args: { _new_password: string; _raw_token: string }
+        Returns: Json
+      }
+      create_password_reset_token: {
+        Args: { _email: string; _raw_token: string }
+        Returns: boolean
+      }
+      admin_get_unread_chat_count: {
+        Args: { _token: string }
+        Returns: number
+      }
+      admin_mark_chat_read: {
+        Args: { _token: string; _user_email: string }
+        Returns: number
+      }
       admin_update_user_account: {
         Args: {
           _new_full_name: string
