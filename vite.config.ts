@@ -5,6 +5,7 @@ import { nitro } from "nitro/vite";
 import { defineConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { brotliCompressSync, gzipSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 
 function assetCompression(): Plugin {
@@ -36,11 +37,20 @@ export default defineConfig({
       externals: {
         inline: ["@supabase/supabase-js", "@supabase/functions-js", "tslib"],
       },
+      noExternals: ["@supabase/supabase-js", "@supabase/functions-js", "tslib"],
     }),
     assetCompression(),
   ],
   ssr: {
     noExternal: ["@supabase/supabase-js", "@supabase/functions-js", "tslib"],
+  },
+  resolve: {
+    alias: [
+      {
+        find: /^tslib$/,
+        replacement: fileURLToPath(new URL("./node_modules/tslib/tslib.es6.mjs", import.meta.url)),
+      },
+    ],
   },
   build: {
     minify: "esbuild",

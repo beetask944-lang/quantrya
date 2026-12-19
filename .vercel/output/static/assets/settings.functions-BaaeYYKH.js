@@ -1,1 +1,0 @@
-import{Qt as e,an as a}from"./index-W_ReqnZP.js";var t=e({method:"POST"}).handler(a("81c2b8446d146fbaef468884f6451e73f80f1bf6083c688c644bc3ecb96637b2")),b=e({method:"POST"}).handler(a("5baf921ba7d09eee15d8b8779d5e56fb26d884703263917d7e4fa5d632d5b689"));export{t as cloudGetSetting,b as cloudSaveSetting};
