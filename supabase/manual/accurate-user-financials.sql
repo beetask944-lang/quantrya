@@ -127,6 +127,7 @@ GRANT EXECUTE ON FUNCTION public.get_own_financial_snapshot(uuid)
 CREATE OR REPLACE FUNCTION public.admin_update_user_account(
   _token uuid,
   _target_email text,
+  _new_full_name text,
   _new_email text,
   _new_username text,
   _new_phone text,
@@ -140,6 +141,7 @@ AS $function$
 DECLARE
   target_email text := lower(trim(_target_email));
   new_email text := lower(trim(_new_email));
+  new_full_name text := trim(_new_full_name);
   new_username text := lower(trim(_new_username));
   new_phone text := nullif(trim(_new_phone), '');
   target_account public.platform_accounts%ROWTYPE;
@@ -168,6 +170,10 @@ BEGIN
 
   IF new_username IS NULL OR new_username = '' THEN
     RAISE EXCEPTION 'INVALID_USERNAME';
+  END IF;
+
+  IF new_full_name IS NULL OR new_full_name = '' THEN
+    RAISE EXCEPTION 'INVALID_FULL_NAME';
   END IF;
 
   IF _new_password IS NOT NULL AND _new_password <> ''
@@ -225,6 +231,10 @@ BEGIN
       target_account.created_at, now()
     );
 
+    UPDATE public.platform_accounts
+      SET data = jsonb_set(coalesce(data, '{}'::jsonb), '{name}', to_jsonb(new_full_name), true)
+      WHERE email = new_email;
+
     UPDATE public.platform_sessions
       SET email = new_email
       WHERE lower(trim(email)) = target_email;
@@ -249,12 +259,14 @@ BEGIN
       SET username = new_username,
           phone = new_phone,
           password_hash = password_hash,
+          data = jsonb_set(coalesce(data, '{}'::jsonb), '{name}', to_jsonb(new_full_name), true),
           updated_at = now()
       WHERE email = target_account.email;
   END IF;
 
   RETURN jsonb_build_object(
     'email', new_email,
+    'full_name', new_full_name,
     'username', new_username,
     'phone', new_phone,
     'role', target_account.role,
@@ -266,9 +278,113 @@ END;
 $function$;
 
 REVOKE ALL ON FUNCTION public.admin_update_user_account(
-  uuid, text, text, text, text, text
+  uuid, text, text, text, text, text, text
 ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_update_user_account(
+  uuid, text, text, text, text, text, text
+) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.user_update_own_profile(
+  _token uuid,
+  _current_password text,
+  _new_full_name text,
+  _new_username text,
+  _new_phone text,
+  _new_password text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $function$
+DECLARE
+  target_account public.platform_accounts%ROWTYPE;
+  new_full_name text := trim(_new_full_name);
+  new_username text := lower(trim(_new_username));
+  new_phone text := nullif(trim(_new_phone), '');
+  password_hash text;
+BEGIN
+  SELECT a.*
+    INTO target_account
+  FROM public.platform_sessions AS s
+  JOIN public.platform_accounts AS a
+    ON lower(trim(a.email)) = lower(trim(s.email))
+   AND a.role = s.role
+  WHERE s.token = _token
+    AND s.role = 'user'
+    AND a.role = 'user'
+    AND a.status = 'active'
+  LIMIT 1
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'NOT_AUTHORISED';
+  END IF;
+  IF new_full_name IS NULL OR new_full_name = '' THEN
+    RAISE EXCEPTION 'INVALID_FULL_NAME';
+  END IF;
+  IF new_username IS NULL OR new_username = '' THEN
+    RAISE EXCEPTION 'INVALID_USERNAME';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.platform_accounts
+    WHERE lower(trim(username)) = new_username
+      AND lower(trim(email)) <> lower(trim(target_account.email))
+  ) THEN
+    RAISE EXCEPTION 'USERNAME_IN_USE';
+  END IF;
+
+  IF _new_password IS NOT NULL AND _new_password <> '' THEN
+    IF _current_password IS NULL OR _current_password = '' THEN
+      RAISE EXCEPTION 'CURRENT_PASSWORD_INCORRECT';
+    END IF;
+    IF char_length(_new_password) < 6 THEN
+      RAISE EXCEPTION 'INVALID_PASSWORD';
+    END IF;
+    IF target_account.password_hash <> encode(
+      extensions.digest(
+        ('quantyra:' || lower(trim(target_account.email)) || ':' || _current_password)::bytea,
+        'sha256'
+      ),
+      'hex'
+    ) THEN
+      RAISE EXCEPTION 'CURRENT_PASSWORD_INCORRECT';
+    END IF;
+    password_hash := encode(
+      extensions.digest(
+        ('quantyra:' || lower(trim(target_account.email)) || ':' || _new_password)::bytea,
+        'sha256'
+      ),
+      'hex'
+    );
+  ELSE
+    password_hash := target_account.password_hash;
+  END IF;
+
+  UPDATE public.platform_accounts
+    SET username = new_username,
+        phone = new_phone,
+        password_hash = password_hash,
+        data = jsonb_set(coalesce(data, '{}'::jsonb), '{name}', to_jsonb(new_full_name), true),
+        updated_at = now()
+    WHERE email = target_account.email;
+
+  RETURN jsonb_build_object(
+    'email', target_account.email,
+    'username', new_username,
+    'phone', new_phone,
+    'role', target_account.role,
+    'status', target_account.status,
+    'data', jsonb_set(coalesce(target_account.data, '{}'::jsonb), '{name}', to_jsonb(new_full_name), true),
+    'created_at', target_account.created_at
+  );
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.user_update_own_profile(
+  uuid, text, text, text, text, text
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.user_update_own_profile(
   uuid, text, text, text, text, text
 ) TO service_role;
 

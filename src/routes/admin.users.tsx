@@ -1212,33 +1212,92 @@ function ProfitTransferSettingsPanel({ account, onSaved }: { account: Account; o
 }
 
 function EditUserPanel({ account, onSaved }: { account: Account; onSaved: (nextEmail?: string) => void }) {
+  const update = useServerFn(adminUpdateUserAccount);
   const [name, setName] = useState(account.name);
+  const [username, setUsername] = useState(account.username);
   const [email, setEmail] = useState(account.email);
   const [phone, setPhone] = useState(account.phone ?? "");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const save = () => {
-    const res = adminUpdateAccount(account.email, { name, email, phone, password });
-    if (!res.ok) { setMsg({ ok: false, text: res.error }); return; }
-    adminActions.updateUserIdentity(account.email, { name: res.account.name, email: res.account.email, phone: res.account.phone });
-    setPassword("");
-    setMsg({ ok: true, text: "User details updated." });
-    onSaved(res.account.email);
+  const save = async () => {
+    if (saving) return;
+    if (!name.trim() || !username.trim() || !email.trim()) {
+      setMsg({ ok: false, text: "Full name, username and email are required." });
+      return;
+    }
+    if (password && password.length < 6) {
+      setMsg({ ok: false, text: "Password must be at least 6 characters." });
+      return;
+    }
+    setSaving(true);
+    setMsg(null);
+    try {
+      const result = await update({
+        data: {
+          token: getCloudToken(),
+          targetEmail: account.email,
+          newFullName: name,
+          newEmail: email,
+          newUsername: username,
+          newPhone: phone,
+          newPassword: password || undefined,
+        },
+      });
+      if (!result.ok) {
+        setMsg({ ok: false, text: result.error });
+        return;
+      }
+      const local = adminUpdateAccount(account.email, {
+        name: result.account.name,
+        email: result.account.email,
+        username: result.account.username,
+        phone: result.account.phone ?? "",
+        ...(password ? { password } : {}),
+      });
+      if (!local.ok) console.warn("Could not update local account cache", local.error);
+      adminActions.updateUserIdentity(account.email, {
+        name: result.account.name,
+        email: result.account.email,
+        phone: result.account.phone,
+      });
+      setPassword("");
+      setMsg({ ok: true, text: "User details updated." });
+      onSaved(result.account.email);
+    } catch (error) {
+      setMsg({ ok: false, text: error instanceof Error ? error.message : "Could not update user details." });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <div className="rounded-xl bg-card border border-border p-5 space-y-4 max-w-lg">
       <div className="flex items-center gap-2 font-semibold"><Pencil className="size-4" /> Edit User Details</div>
       <Input label="Full name" value={name} onChange={setName} />
+      <Input label="Username" value={username} onChange={setUsername} />
       <Input label="Email address" value={email} onChange={setEmail} type="email" />
       <Input label="Phone number" value={phone} onChange={setPhone} placeholder="+1 555 000 0000" />
-      <Input label="New password" value={password} onChange={setPassword} type="password" placeholder="Leave blank to keep current" />
+      <label className="block">
+        <span className="text-xs text-muted-foreground">New password</span>
+        <span className="relative mt-1 block">
+          <input type={showPassword ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)}
+            disabled={saving} placeholder="Leave blank to keep current"
+            className="w-full rounded-md border border-input bg-background px-3 py-2 pr-10 text-sm" />
+          <button type="button" onClick={() => setShowPassword(value => !value)} disabled={saving}
+            aria-label={showPassword ? "Hide password" : "Show password"}
+            className="absolute inset-y-0 right-0 grid w-10 place-items-center text-muted-foreground">
+            {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+          </button>
+        </span>
+      </label>
       {msg && (
         <div className={`text-xs font-medium ${msg.ok ? "text-primary" : "text-destructive"}`}>{msg.text}</div>
       )}
-      <button onClick={save} className="w-full rounded-md bg-primary text-primary-foreground py-2.5 text-sm font-semibold hover:opacity-90">
-        Save changes
+      <button onClick={() => void save()} disabled={saving} className="w-full rounded-md bg-primary text-primary-foreground py-2.5 text-sm font-semibold hover:opacity-90 disabled:opacity-60">
+        {saving ? "Saving…" : "Save changes"}
       </button>
     </div>
   );
@@ -1255,6 +1314,7 @@ function EditUserModal({
 }) {
   const update = useServerFn(adminUpdateUserAccount);
   const [username, setUsername] = useState("");
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
@@ -1263,6 +1323,7 @@ function EditUserModal({
 
   useEffect(() => {
     if (!account) return;
+    setFullName(account.name);
     setUsername(account.username);
     setEmail(account.email);
     setPhone(account.phone ?? "");
@@ -1275,8 +1336,8 @@ function EditUserModal({
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if (saving) return;
-    if (!username.trim() || !email.trim()) {
-      toast.error("Username and email are required.");
+    if (!fullName.trim() || !username.trim() || !email.trim()) {
+      toast.error("Full name, username and email are required.");
       return;
     }
     if (password && password.length < 6) {
@@ -1289,6 +1350,7 @@ function EditUserModal({
         data: {
           token: getCloudToken(),
           targetEmail: account.email,
+          newFullName: fullName,
           newEmail: email,
           newUsername: username,
           newPhone: phone,
@@ -1300,6 +1362,7 @@ function EditUserModal({
         return;
       }
       const local = adminUpdateAccount(account.email, {
+        name: result.account.name,
         email: result.account.email,
         username: result.account.username,
         phone: result.account.phone ?? "",
@@ -1325,6 +1388,11 @@ function EditUserModal({
           <DialogDescription>Update this user&apos;s sign-in identity and contact details.</DialogDescription>
         </DialogHeader>
         <form onSubmit={save} className="space-y-4">
+          <label className="block">
+            <span className="text-xs text-muted-foreground">Full name</span>
+            <input value={fullName} onChange={event => setFullName(event.target.value)} disabled={saving}
+              className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
+          </label>
           <label className="block">
             <span className="text-xs text-muted-foreground">Username</span>
             <input value={username} onChange={event => setUsername(event.target.value)} disabled={saving}

@@ -5,7 +5,7 @@ import { useLiveMarkets } from "@/lib/markets";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import {
-  getSession, logout, findAccount, updateProfile, changePassword, getReferrals,
+  getSession, logout, findAccount, updateProfile, changePassword, getReferrals, getCloudToken,
   type Session, type Account,
 } from "@/lib/demo-auth";
 import {
@@ -30,6 +30,8 @@ import { Button } from "@/components/ui/button";
 import { useDisplayCurrency } from "@/lib/currency-store";
 import { useTradeApprovalSync } from "@/lib/trade-approval";
 import { activeInvestmentCapital, emptyFinancialSnapshot, mainBalance, useUserFinancialSnapshot } from "@/lib/user-financials";
+import { userUpdateOwnProfile } from "@/lib/accounts.functions";
+import { useServerFn } from "@tanstack/react-start";
 
 // Lazy-loaded components
 const DashboardOverview = lazy(() => import("@/components/DashboardOverview").then(m => ({ default: m.DashboardOverview })));
@@ -438,6 +440,7 @@ function AccountTab({ email, financialSnapshot, balance, profitBalance, activeIn
   onToggleHideBalance: () => void;
   onDeposit: () => void;
 }) {
+  const updateOwnProfile = useServerFn(userUpdateOwnProfile);
   const [acct, setAcct] = useState<Account | null>(null);
   const [form, setForm] = useState({ name: "", username: "", phone: "" });
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
@@ -490,23 +493,68 @@ function AccountTab({ email, financialSnapshot, balance, profitBalance, activeIn
     reader.readAsDataURL(file);
   }
 
-  function saveProfile(e: React.FormEvent) {
+  async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
-    const res = updateProfile(email, { name: form.name.trim(), username: form.username, phone: form.phone });
-    if (!res.ok) { setMsg({ kind: "err", text: res.error }); return; }
-    setAcct(res.account);
-    onUpdated(res.account.name);
-    setMsg({ kind: "ok", text: "Profile saved." });
-    setView("profile");
+    try {
+      const result = await updateOwnProfile({
+        data: {
+          token: getCloudToken(),
+          newFullName: form.name,
+          newUsername: form.username,
+          newPhone: form.phone,
+        },
+      });
+      if (!result.ok) {
+        setMsg({ kind: "err", text: result.error });
+        return;
+      }
+      const local = updateProfile(email, {
+        name: result.account.name,
+        username: result.account.username,
+        phone: result.account.phone,
+      });
+      if (!local.ok) {
+        setMsg({ kind: "err", text: local.error });
+        return;
+      }
+      setAcct(local.account);
+      onUpdated(local.account.name);
+      setMsg({ kind: "ok", text: "Profile saved." });
+      setView("profile");
+    } catch (error) {
+      setMsg({ kind: "err", text: error instanceof Error ? error.message : "Could not update profile." });
+    }
   }
 
-  function savePassword(e: React.FormEvent) {
+  async function savePassword(e: React.FormEvent) {
     e.preventDefault();
+    if (!acct) return;
     if (pw.next !== pw.confirm) { setPwMsg({ kind: "err", text: "New passwords do not match." }); return; }
-    const res = changePassword(email, pw.current, pw.next);
-    if (!res.ok) { setPwMsg({ kind: "err", text: res.error }); return; }
-    setPw({ current: "", next: "", confirm: "" });
-    setPwMsg({ kind: "ok", text: "Password changed." });
+    try {
+      const result = await updateOwnProfile({
+        data: {
+          token: getCloudToken(),
+          currentPassword: pw.current,
+          newFullName: acct.name,
+          newUsername: acct.username,
+          newPhone: acct.phone ?? "",
+          newPassword: pw.next,
+        },
+      });
+      if (!result.ok) {
+        setPwMsg({ kind: "err", text: result.error });
+        return;
+      }
+      const local = changePassword(email, pw.current, pw.next);
+      if (!local.ok) {
+        setPwMsg({ kind: "err", text: local.error });
+        return;
+      }
+      setPw({ current: "", next: "", confirm: "" });
+      setPwMsg({ kind: "ok", text: "Password changed." });
+    } catch (error) {
+      setPwMsg({ kind: "err", text: error instanceof Error ? error.message : "Could not update password." });
+    }
   }
 
   async function copyCode() {

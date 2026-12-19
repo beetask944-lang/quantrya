@@ -318,6 +318,7 @@ export const adminUpdateUserAccount = createServerFn({ method: "POST" })
   .inputValidator((d: {
     token?: string;
     targetEmail: string;
+    newFullName: string;
     newEmail: string;
     newUsername: string;
     newPhone: string;
@@ -332,6 +333,7 @@ export const adminUpdateUserAccount = createServerFn({ method: "POST" })
     const { data: result, error } = await db.rpc("admin_update_user_account", {
       _token: data.token,
       _target_email: data.targetEmail.toLowerCase().trim(),
+      _new_full_name: data.newFullName.trim(),
       _new_email: data.newEmail.toLowerCase().trim(),
       _new_username: data.newUsername.toLowerCase().trim(),
       _new_phone: data.newPhone.trim() || null,
@@ -342,7 +344,8 @@ export const adminUpdateUserAccount = createServerFn({ method: "POST" })
         error.message.includes("EMAIL_IN_USE") ? "Email already in use."
           : error.message.includes("USERNAME_IN_USE") ? "Username already in use."
             : error.message.includes("INVALID_EMAIL") ? "Enter a valid email address."
-              : error.message.includes("INVALID_USERNAME") ? "Enter a valid username."
+              : error.message.includes("INVALID_FULL_NAME") ? "Full name is required."
+                : error.message.includes("INVALID_USERNAME") ? "Enter a valid username."
                 : error.message.includes("INVALID_PASSWORD") ? "Password must be at least 6 characters."
                   : error.message.includes("NOT_AUTHORISED") ? "Not authorised."
                     : error.message.includes("TARGET_NOT_FOUND") ? "User not found."
@@ -351,6 +354,47 @@ export const adminUpdateUserAccount = createServerFn({ method: "POST" })
     }
     if (!result || typeof result !== "object" || Array.isArray(result)) {
       return { ok: false as const, error: "Could not update user details." };
+    }
+    return { ok: true as const, account: toAccount(result as Row) };
+  });
+
+/** Signed-in user profile/password update. The RPC verifies the current password before changing it. */
+export const userUpdateOwnProfile = createServerFn({ method: "POST" })
+  .inputValidator((d: {
+    token?: string;
+    currentPassword?: string;
+    newFullName: string;
+    newUsername: string;
+    newPhone: string;
+    newPassword?: string;
+  }) => d)
+  .handler(async ({ data }) => {
+    const actor = await sessionOwner(data.token);
+    if (!actor || actor.role !== "user" || !data.token) {
+      return { ok: false as const, error: "Not authorised." };
+    }
+    const db = await admin();
+    const { data: result, error } = await db.rpc("user_update_own_profile", {
+      _token: data.token,
+      _current_password: data.currentPassword || null,
+      _new_full_name: data.newFullName.trim(),
+      _new_username: data.newUsername.toLowerCase().trim(),
+      _new_phone: data.newPhone.trim() || null,
+      _new_password: data.newPassword || null,
+    });
+    if (error) {
+      const message =
+        error.message.includes("CURRENT_PASSWORD_INCORRECT") ? "Current password is incorrect."
+          : error.message.includes("USERNAME_IN_USE") ? "Username already in use."
+            : error.message.includes("INVALID_FULL_NAME") ? "Full name is required."
+              : error.message.includes("INVALID_USERNAME") ? "Enter a valid username."
+                : error.message.includes("INVALID_PASSWORD") ? "New password must be at least 6 characters."
+                  : error.message.includes("NOT_AUTHORISED") ? "Not authorised."
+                    : "Could not update profile.";
+      return { ok: false as const, error: message };
+    }
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      return { ok: false as const, error: "Could not update profile." };
     }
     return { ok: true as const, account: toAccount(result as Row) };
   });
