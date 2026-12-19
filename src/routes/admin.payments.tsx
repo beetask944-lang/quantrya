@@ -3,8 +3,9 @@ import { ProfitCollectRequests } from "@/components/InvestmentPlans";
 import { useCallback, useEffect, useState } from "react";
 import { adminActions, useAdminStore, type Payment } from "@/lib/admin-store";
 import { adminReviewProfitTransfer, listProfitTransfers, type ProfitTransfer } from "@/lib/balance.functions";
-import { getCloudToken } from "@/lib/demo-auth";
+import { getCloudToken, getSession } from "@/lib/demo-auth";
 import { notifyFinancialChange } from "@/lib/financial-live";
+import { withTimeout } from "@/lib/async";
 import {
   Check,
   X,
@@ -444,19 +445,22 @@ function AdminProfitTransfers() {
     setProcessingId(transfer.id);
     setError(null);
     try {
-      const result = await adminReviewProfitTransfer({
+      const result = await withTimeout(adminReviewProfitTransfer({
         data: {
           token: getCloudToken() ?? undefined,
           id: transfer.id,
           approved,
         },
-      });
+      }));
       if (!result.ok) {
         setError(result.error);
         return;
       }
+      setTransfers(current => current.map(item => item.id === transfer.id
+        ? { ...item, status: approved ? "approved" : "rejected", reviewedAt: new Date().toISOString(), reviewedBy: getSession()?.email ?? null }
+        : item));
       notifyFinancialChange();
-      await refresh();
+      void refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not review profit transfer.");
     } finally {

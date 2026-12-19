@@ -10,6 +10,7 @@ import {
   type ProfitTransferPolicy,
 } from "@/lib/balance.functions";
 import { notifyFinancialChange } from "@/lib/financial-live";
+import { withTimeout } from "@/lib/async";
 import { refreshProfitBalance } from "@/lib/wallet-store";
 
 type Props = {
@@ -119,13 +120,13 @@ export function ProfitBalancePanel({ email, balance, hidden = false }: Props) {
     setError(null);
     setNotice(null);
     try {
-      const result = await requestProfitTransfer({
+      const result = await withTimeout(requestProfitTransfer({
         data: {
           token: getCloudToken() ?? undefined,
           amount: parsedAmount,
           ref: crypto.randomUUID(),
         },
-      });
+      }));
       if (!result.ok) {
         setError(result.error);
         return;
@@ -133,7 +134,7 @@ export function ProfitBalancePanel({ email, balance, hidden = false }: Props) {
       setAmount("");
       setNotice("Transfer request submitted for administrator review.");
       notifyFinancialChange();
-      await Promise.all([loadHistory(), refreshProfitBalance(owner)]);
+      void Promise.all([loadHistory(), refreshProfitBalance(owner)]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not submit transfer request.");
     } finally {

@@ -14,11 +14,15 @@ async function db(): Promise<any> {
 
 async function actorOf(token?: string) {
   if (!token) return null;
-  const { data } = await (await db()).from("platform_sessions").select("email, role").eq("token", token).maybeSingle();
+  const { data } = await (await db())
+    .from("platform_sessions")
+    .select("email,role,platform_accounts(role,status,data)")
+    .eq("token", token)
+    .maybeSingle();
   if (!data) return null;
-  const { data: account } = await (await db()).from("platform_accounts").select("status,role").eq("email", data.email).maybeSingle();
+  const account = data.platform_accounts as { role: string; status: string; data: Record<string, unknown> } | null;
   if (!account || account.status !== "active" || account.role !== data.role) return null;
-  return data as { email: string; role: string };
+  return { email: data.email as string, role: data.role as string, account };
 }
 
 const norm = (e: string) => String(e).toLowerCase().trim();
@@ -43,16 +47,7 @@ export const getProfitTransferPolicy = createServerFn({ method: "POST" })
     if (!actor || actor.role !== "user") {
       return { ok: false as const, error: "Not authorised." };
     }
-    const { data: row, error } = await (await db())
-      .from("platform_accounts")
-      .select("data")
-      .eq("email", actor.email)
-      .maybeSingle();
-    if (error || !row) {
-      console.error("Could not load profit transfer policy", error?.message ?? "Account not found.");
-      return { ok: false as const, error: "Could not check transfer availability." };
-    }
-    const profile = row.data as Record<string, unknown> | null;
+    const profile = actor.account.data;
     const rawLimit = profile?.profitTransferLimit;
     const limit = typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : null;
     return {
@@ -182,19 +177,16 @@ export const listProfitTransfers = createServerFn({ method: "POST" })
       }
       transfersRows.push(...(((snapshot as { profitTransfers?: unknown[] } | null)?.profitTransfers) ?? []));
     } else {
-      for (let from = 0; ; from += 1000) {
-        const { data: rows, error } = await (await db())
-          .from("platform_profit_transfers")
-          .select("id, email, amount, status, requested_at, reviewed_at, reviewed_by")
-          .order("requested_at", { ascending: false })
-          .range(from, from + 999);
-        if (error) {
-          console.error("Could not load profit transfer history", error.message);
-          return { ok: false as const, error: "Could not load profit transfer history.", transfers: [] as ProfitTransfer[] };
-        }
-        transfersRows.push(...(rows ?? []));
-        if ((rows ?? []).length < 1000) break;
+      const { data: rows, error } = await (await db())
+        .from("platform_profit_transfers")
+        .select("id,email,amount,status,requested_at,reviewed_at,reviewed_by")
+        .order("requested_at", { ascending: false })
+        .limit(50);
+      if (error) {
+        console.error("Could not load profit transfer history", error.message);
+        return { ok: false as const, error: "Could not load profit transfer history.", transfers: [] as ProfitTransfer[] };
       }
+      transfersRows.push(...(rows ?? []));
     }
     const transfers = transfersRows.map((row: any): ProfitTransfer => ({
       id: Number(row.id),
@@ -374,19 +366,16 @@ export const listPayments = createServerFn({ method: "POST" })
       }
       rows.push(...(((snapshot as { payments?: any[] } | null)?.payments) ?? []));
     } else {
-      for (let from = 0; ; from += 1000) {
-        const { data: page, error } = await database
-          .from("platform_payments")
-          .select("id, email, status, data, created_at")
-          .order("created_at", { ascending: false })
-          .range(from, from + 999);
-        if (error) {
-          console.error("Could not load payment history", error.message);
-          return { ok: false as const, payments: [] as any[] };
-        }
-        rows.push(...(page ?? []));
-        if ((page ?? []).length < 1000) break;
+      const { data: page, error } = await database
+        .from("platform_payments")
+        .select("id,email,status,data,created_at")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) {
+        console.error("Could not load payment history", error.message);
+        return { ok: false as const, payments: [] as any[] };
       }
+      rows.push(...(page ?? []));
     }
     return {
       ok: true as const,

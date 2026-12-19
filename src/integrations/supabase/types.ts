@@ -519,8 +519,8 @@ export type Database = {
       admin_update_user_account: {
         Args: {
           _new_email: string
-          _new_password: string | null
-          _new_phone: string
+          _new_password?: string | null
+          _new_phone?: string | null
           _new_username: string
           _target_email: string
           _token: string

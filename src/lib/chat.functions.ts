@@ -12,9 +12,13 @@ async function chatAccess(token?: string) {
   const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
   let actor: ChatActor | null = null;
   if (token) {
-    const { data: session, error } = await db.from("platform_sessions").select("email,role").eq("token", token).maybeSingle();
+    const { data: session, error } = await db
+      .from("platform_sessions")
+      .select("email,role,platform_accounts(email,role,status,data)")
+      .eq("token", token)
+      .maybeSingle();
     if (error || !session) throw new Error("Please sign in again to connect to chat.");
-    const { data: account } = await db.from("platform_accounts").select("email,role,status,data").eq("email", session.email).maybeSingle();
+    const account = session.platform_accounts as { email: string; role: ChatActor["role"]; status: string; data: Record<string, unknown> } | null;
     if (!account || account.status !== "active" || account.role !== session.role) throw new Error("Chat access is not authorised.");
     const profile = account.data as Record<string, unknown>;
     actor = { email: account.email, role: account.role, name: String(profile.name || account.email) };
@@ -27,17 +31,15 @@ export const listChatFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { db, actor } = await chatAccess(data.token);
     const id = chatConversation(actor, data.guestKey);
-    let query = db.from("platform_chat_messages").select("*").is("deleted_at", null).order("created_at", { ascending: true });
+    let query = db
+      .from("platform_chat_messages")
+      .select("id,conversation_id,client_key,customer_name,customer_email,sender,body,attachment,created_at,deleted_at,deleted_by,seen_at")
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false });
     if (id) query = query.eq("conversation_id", id);
-    // Paginate instead of silently losing older messages at the API row limit.
-    const rows = [];
-    for (let offset = 0; ; offset += 500) {
-      const { data: page, error } = await query.range(offset, offset + 499);
-      if (error) throw new Error("Messages could not be loaded. Reconnecting…");
-      rows.push(...(page ?? []));
-      if (!page || page.length < 500) break;
-    }
-    return rows;
+    const { data: rows, error } = await query.limit(50);
+    if (error) throw new Error("Messages could not be loaded. Reconnecting…");
+    return (rows ?? []).reverse();
   });
 
 export const sendChatFn = createServerFn({ method: "POST" })

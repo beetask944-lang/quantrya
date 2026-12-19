@@ -26,16 +26,16 @@ import { DeleteTradeButton } from "@/components/DeleteTradeButton";
 import { usePortfolioAdjustment } from "@/lib/portfolio-adjustment";
 import { setPortfolioAdjustmentFn, setDashboardMessageFn } from "@/lib/holdings.functions";
 import { adminSetProfitTransferPolicy } from "@/lib/balance.functions";
+import { adminUpdateUserAccount, type CloudAccount } from "@/lib/accounts.functions";
 import { useDashboardMessage } from "@/lib/dashboard-message";
 import { notifyFinancialChange } from "@/lib/financial-live";
 import { getCloudToken } from "@/lib/demo-auth";
-import { adminUpdateUserAccount } from "@/lib/accounts.functions";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { REWARD_TYPES } from "@/lib/reward-policy";
 import { useLiveMarkets, currencyRows, usdRate } from "@/lib/markets";
 import {
@@ -56,10 +56,10 @@ import {
   Plus,
   Minus,
   Pencil,
+  EyeOff,
   Gift,
   X,
   Eye,
-  EyeOff,
   MapPin,
 } from "lucide-react";
 
@@ -104,7 +104,7 @@ function UsersPage() {
   const [clearSelection, setClearSelection] = useState<string[]>([]);
   const [clearDialog, setClearDialog] = useState(false);
   const [clearing, setClearing] = useState(false);
-  const [editingUser, setEditingUser] = useState<Account | null>(null);
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
 
   useEffect(() => {
     setAccounts(listAllAccounts());
@@ -197,7 +197,7 @@ function UsersPage() {
 
       <div className="admin-users-list rounded-xl bg-card border border-border divide-y divide-border overflow-hidden">
         {filtered.map(u => (
-          <div key={u.email} className="flex items-center gap-2 px-4 hover:bg-muted/40 transition-colors">
+          <div key={u.email} className="flex items-center gap-3 px-4 hover:bg-muted/40 transition-colors">
           {view === "deleted" && <Checkbox aria-label={`Select ${u.email}`} checked={selectedDeleted.includes(u.email)}
             onCheckedChange={checked => setClearSelection(current => checked ? [...current, u.email] : current.filter(email => email !== u.email))} />}
           <Button variant="ghost" onClick={() => setSelected(u.email)}
@@ -220,9 +220,8 @@ function UsersPage() {
             </div>
             <ChevronRight className="size-4 text-muted-foreground shrink-0" />
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => setEditingUser(u)}
-            aria-label={`Edit ${u.username || u.email}`} className="shrink-0">
-            <Pencil className="size-4" /><span className="hidden sm:inline">Edit</span>
+          <Button variant="outline" size="sm" onClick={() => setEditingAccount(u)} className="shrink-0">
+            <Pencil className="size-4" /> Edit User
           </Button>
           </div>
         ))}
@@ -232,20 +231,6 @@ function UsersPage() {
           </div>
         )}
       </div>
-      {editingUser && (
-        <EditUserDialog
-          account={editingUser}
-          open
-          onOpenChange={open => { if (!open) setEditingUser(null); }}
-          onSaved={updated => {
-            setAccounts(current => current.map(user => user.email.toLowerCase().trim() === editingUser.email.toLowerCase().trim()
-              ? { ...user, email: updated.email, username: updated.username, phone: updated.phone }
-              : user));
-            setEditingUser(null);
-            refresh();
-          }}
-        />
-      )}
       <AlertDialog open={clearDialog} onOpenChange={open => { if (!clearing) setClearDialog(open); }}>
         <AlertDialogContent className="max-w-[calc(100%-2rem)] sm:max-w-lg">
           <AlertDialogHeader>
@@ -259,6 +244,26 @@ function UsersPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <EditUserModal
+        account={editingAccount}
+        onClose={() => setEditingAccount(null)}
+        onSaved={updated => {
+          setAccounts(current => current.map(user =>
+            user.email.toLowerCase().trim() === editingAccount?.email.toLowerCase().trim()
+              ? {
+                  ...user,
+                  email: updated.email,
+                  username: updated.username,
+                  phone: updated.phone,
+                  name: String(updated.name ?? user.name),
+                  status: updated.status as Account["status"],
+                }
+              : user,
+          ));
+          setEditingAccount(null);
+          refresh();
+        }}
+      />
     </div>
   );
 }
@@ -351,7 +356,7 @@ function UserDetail({
         ))}
       </div>
 
-      {tab === "edit" && <EditUserPanel account={account} onSaved={email => { if (email) onChanged(email); }} />}
+      {tab === "edit" && <EditUserPanel account={account} onSaved={onChanged} />}
       {tab === "trades" && <><InvestmentPlans admin email={account.email} /><UserTradesPanel account={account} trades={trades} /></>}
       {tab === "transactions" && <UserTransactionsPanel account={account} payments={payments} onChanged={onChanged} />}
       {tab === "rewards" && <UserRewardsPanel account={account} />}
@@ -1207,59 +1212,82 @@ function ProfitTransferSettingsPanel({ account, onSaved }: { account: Account; o
 }
 
 function EditUserPanel({ account, onSaved }: { account: Account; onSaved: (nextEmail?: string) => void }) {
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [name, setName] = useState(account.name);
+  const [email, setEmail] = useState(account.email);
+  const [phone, setPhone] = useState(account.phone ?? "");
+  const [password, setPassword] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const save = () => {
+    const res = adminUpdateAccount(account.email, { name, email, phone, password });
+    if (!res.ok) { setMsg({ ok: false, text: res.error }); return; }
+    adminActions.updateUserIdentity(account.email, { name: res.account.name, email: res.account.email, phone: res.account.phone });
+    setPassword("");
+    setMsg({ ok: true, text: "User details updated." });
+    onSaved(res.account.email);
+  };
+
   return (
     <div className="rounded-xl bg-card border border-border p-5 space-y-4 max-w-lg">
-      <p className="text-sm text-muted-foreground">Update the user's login and contact details.</p>
-      <Button type="button" onClick={() => setEditDialogOpen(true)}><Pencil className="size-4" />Edit user details</Button>
-      <EditUserDialog
-        account={account}
-        open={editDialogOpen}
-        onOpenChange={setEditDialogOpen}
-        onSaved={updated => onSaved(updated.email)}
-      />
+      <div className="flex items-center gap-2 font-semibold"><Pencil className="size-4" /> Edit User Details</div>
+      <Input label="Full name" value={name} onChange={setName} />
+      <Input label="Email address" value={email} onChange={setEmail} type="email" />
+      <Input label="Phone number" value={phone} onChange={setPhone} placeholder="+1 555 000 0000" />
+      <Input label="New password" value={password} onChange={setPassword} type="password" placeholder="Leave blank to keep current" />
+      {msg && (
+        <div className={`text-xs font-medium ${msg.ok ? "text-primary" : "text-destructive"}`}>{msg.text}</div>
+      )}
+      <button onClick={save} className="w-full rounded-md bg-primary text-primary-foreground py-2.5 text-sm font-semibold hover:opacity-90">
+        Save changes
+      </button>
     </div>
   );
 }
 
-function EditUserDialog({
-  account, open, onOpenChange, onSaved,
+function EditUserModal({
+  account,
+  onClose,
+  onSaved,
 }: {
-  account: Account;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSaved: (updated: { email: string; username: string; phone: string }) => void;
+  account: Account | null;
+  onClose: () => void;
+  onSaved: (account: CloudAccount) => void;
 }) {
-  const updateAccount = useServerFn(adminUpdateUserAccount);
-  const [username, setUsername] = useState(account.username);
-  const [email, setEmail] = useState(account.email);
-  const [phone, setPhone] = useState(account.phone ?? "");
+  const update = useServerFn(adminUpdateUserAccount);
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!account) return;
     setUsername(account.username);
     setEmail(account.email);
     setPhone(account.phone ?? "");
     setPassword("");
     setShowPassword(false);
-  }, [account, open]);
+  }, [account]);
 
-  async function save(event: React.FormEvent<HTMLFormElement>) {
+  if (!account) return null;
+
+  const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if (saving) return;
-    const token = getCloudToken();
-    if (!token) {
-      toast.error("Your administrator session has expired. Sign in again.");
+    if (!username.trim() || !email.trim()) {
+      toast.error("Username and email are required.");
+      return;
+    }
+    if (password && password.length < 6) {
+      toast.error("Password must be at least 6 characters.");
       return;
     }
     setSaving(true);
     try {
-      const result = await updateAccount({
+      const result = await update({
         data: {
-          token,
+          token: getCloudToken(),
           targetEmail: account.email,
           newEmail: email,
           newUsername: username,
@@ -1271,72 +1299,68 @@ function EditUserDialog({
         toast.error(result.error);
         return;
       }
-
       const local = adminUpdateAccount(account.email, {
         email: result.account.email,
         username: result.account.username,
-        phone: result.account.phone,
+        phone: result.account.phone ?? "",
         ...(password ? { password } : {}),
       });
-      if (!local.ok) console.warn("Updated user details could not be reconciled in the local account cache", local.error);
-      adminActions.updateUserIdentity(account.email, {
-        name: account.name,
-        email: result.account.email,
-        phone: result.account.phone,
-      });
-      notifyFinancialChange();
-      toast.success("User details updated");
+      if (!local.ok) {
+        console.warn("Could not update local account cache", local.error);
+      }
+      toast.success("User details updated.");
       onSaved(result.account);
-      onOpenChange(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not update user details.");
     } finally {
       setSaving(false);
     }
-  }
+  };
 
   return (
-    <Dialog open={open} onOpenChange={next => { if (!saving) onOpenChange(next); }}>
-      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg">
+    <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
+      <DialogContent className="w-[calc(100%-1.5rem)] max-w-lg rounded-lg">
         <DialogHeader>
-          <DialogTitle>Edit user</DialogTitle>
-          <DialogDescription>Update this user's username, login email, and phone number.</DialogDescription>
+          <DialogTitle>Edit User</DialogTitle>
+          <DialogDescription>Update this user&apos;s sign-in identity and contact details.</DialogDescription>
         </DialogHeader>
-        <form onSubmit={event => void save(event)} className="space-y-4">
+        <form onSubmit={save} className="space-y-4">
           <label className="block">
             <span className="text-xs text-muted-foreground">Username</span>
-            <input required value={username} onChange={event => setUsername(event.target.value)}
-              className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" autoComplete="off" />
+            <input value={username} onChange={event => setUsername(event.target.value)} disabled={saving}
+              className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
           </label>
           <label className="block">
             <span className="text-xs text-muted-foreground">Email address</span>
-            <input required type="email" value={email} onChange={event => setEmail(event.target.value)}
-              className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" autoComplete="off" />
+            <input type="email" value={email} onChange={event => setEmail(event.target.value)} disabled={saving}
+              className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
             <span className="mt-1 block text-xs text-muted-foreground">
-              If changing the email, enter a new password too. Password hashes are tied to the email address, and the user will need to sign in again.
+              If you change the email, enter a new password too. Password hashes are salted with the user&apos;s email.
             </span>
           </label>
           <label className="block">
             <span className="text-xs text-muted-foreground">Phone number</span>
-            <input type="tel" value={phone} onChange={event => setPhone(event.target.value)}
-              className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" autoComplete="off" />
+            <input value={phone} onChange={event => setPhone(event.target.value)} disabled={saving}
+              placeholder="+1 555 000 0000"
+              className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
           </label>
           <label className="block">
             <span className="text-xs text-muted-foreground">New password (optional)</span>
-            <span className="mt-1 flex rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring">
+            <span className="relative mt-1 block">
               <input type={showPassword ? "text" : "password"} value={password} onChange={event => setPassword(event.target.value)}
-                placeholder="Leave blank to keep the current password" autoComplete="new-password"
-                className="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm outline-none" />
-              <button type="button" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(value => !value)}
-                className="px-3 text-muted-foreground hover:text-foreground">
+                disabled={saving} placeholder="Leave blank to keep current"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 pr-10 text-sm" />
+              <button type="button" onClick={() => setShowPassword(value => !value)} disabled={saving}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute inset-y-0 right-0 grid w-10 place-items-center text-muted-foreground">
                 {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>
             </span>
           </label>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save changes"}</Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

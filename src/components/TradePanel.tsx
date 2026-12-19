@@ -29,6 +29,7 @@ import { actOnInvestment } from "@/lib/investments.functions";
 import { hasSufficientFunds } from "@/lib/funds-policy";
 import { getCloudToken } from "@/lib/demo-auth";
 import { useServerFn } from "@tanstack/react-start";
+import { withTimeout } from "@/lib/async";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLanguage } from "@/i18n/I18nProvider";
 
@@ -198,7 +199,7 @@ export function TradePanel({ balance, onPlaced, email = "", onCredit, initialCon
     if (!isSpot) {
       setPlacing(true);
       try {
-        await investmentAction({ data: { token: getCloudToken() ?? "", id: pos.id, action: "submit", position: pos } });
+        await withTimeout(investmentAction({ data: { token: getCloudToken() ?? "", id: pos.id, action: "submit", position: pos } }));
         setPlacing(false);
         succeed("Pending");
         void refreshBalance(email);
@@ -214,8 +215,8 @@ export function TradePanel({ balance, onPlaced, email = "", onCredit, initialCon
       setPlacing(true);
       try {
         const units=a/ticket.inst.price;
-        const result=await sellHoldingFn({data:{token:getCloudToken()??"",sym:ticket.inst.sym,units,ref:crypto.randomUUID()}});
-        await Promise.all([pullHoldings(email),refreshBalance(email)]);
+        const result=await withTimeout(sellHoldingFn({data:{token:getCloudToken()??"",sym:ticket.inst.sym,units,ref:crypto.randomUUID()}}));
+        void Promise.all([pullHoldings(email),refreshBalance(email)]);
         logActivity(email,{kind:"sell",sym:pos.sym,units,usd:result.proceeds,pnl:result.profit,note:"Pending"});
                 succeed("Pending");return true;
       } catch (error) { fail(error instanceof Error ? error.message : "Unable to sell asset.");return false; }
@@ -223,8 +224,8 @@ export function TradePanel({ balance, onPlaced, email = "", onCredit, initialCon
     }
     setPlacing(true);
     try {
-      await requestAssetExchangeFn({ data: { token: getCloudToken() ?? "", from: "USD", to: pos.sym, units: a, name: pos.name, cls: pos.cls, ref: crypto.randomUUID() } });
-      await Promise.all([pullHoldings(email), refreshBalance(email)]);
+      await withTimeout(requestAssetExchangeFn({ data: { token: getCloudToken() ?? "", from: "USD", to: pos.sym, units: a, name: pos.name, cls: pos.cls, ref: crypto.randomUUID() } }));
+      void Promise.all([pullHoldings(email), refreshBalance(email)]);
       succeed("Pending");
     } catch (error) {
       fail(error instanceof Error ? error.message : "Unable to submit purchase.");

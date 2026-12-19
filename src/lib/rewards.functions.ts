@@ -14,9 +14,13 @@ const rewardSchema = z.object({
 async function rewardAccess(token?: string) {
   if (!token) throw new Error("Please sign in again.");
   const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
-  const { data: session } = await db.from("platform_sessions").select("email,role").eq("token", token).maybeSingle();
+  const { data: session } = await db
+    .from("platform_sessions")
+    .select("email,role,platform_accounts(email,role,status)")
+    .eq("token", token)
+    .maybeSingle();
   if (!session) throw new Error("Please sign in again.");
-  const { data: account } = await db.from("platform_accounts").select("email,role,status").eq("email", session.email).maybeSingle();
+  const account = session.platform_accounts as { email: string; role: "user" | "admin"; status: string } | null;
   if (!account || account.status !== "active" || account.role !== session.role) throw new Error("Not authorised.");
   return { db, actor: { email: account.email, role: account.role } };
 }
@@ -26,13 +30,10 @@ export const listRewardsFn = createServerFn({ method: "POST" })
     const { db, actor } = await rewardAccess(data.token);
     let query = db.from("platform_rewards").select("id,email,data,amount,status").neq("status", "deleted").order("created_at", { ascending: false });
     if (actor.role !== "admin") query = query.eq("email", actor.email.toLowerCase().trim());
+    const { data: rows, error } = await query.limit(50);
+    if (error) throw new Error("Could not load rewards.");
     const rewards: Reward[] = [];
-    for (let offset = 0; ; offset += 500) {
-      const { data: rows, error } = await query.range(offset, offset + 499);
-      if (error) throw new Error("Could not load rewards.");
-      for (const row of rows ?? []) rewards.push({ ...(row.data as unknown as Reward), id: Number(row.id), email: row.email, amount: Number(row.amount), status: row.status === "credited" ? "credited" : "assigned" });
-      if (!rows || rows.length < 500) break;
-    }
+    for (const row of rows ?? []) rewards.push({ ...(row.data as unknown as Reward), id: Number(row.id), email: row.email, amount: Number(row.amount), status: row.status === "credited" ? "credited" : "assigned" });
     return rewards;
   });
 export const saveRewardsFn = createServerFn({ method: "POST" })

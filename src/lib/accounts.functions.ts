@@ -95,9 +95,13 @@ const onlyDigits = (s: string) => s.replace(/\D/g, "");
 async function sessionOwner(token: string | undefined) {
   if (!token) return null;
   const db = await admin();
-  const { data } = await db.from("platform_sessions").select("email, role").eq("token", token).maybeSingle();
+  const { data } = await db
+    .from("platform_sessions")
+    .select("email,role,platform_accounts(role,status)")
+    .eq("token", token)
+    .maybeSingle();
   if (!data) return null;
-  const { data: account } = await db.from("platform_accounts").select("role,status").eq("email", data.email).maybeSingle();
+  const account = data.platform_accounts as { role: string; status: string } | null;
   if (!account || account.role !== data.role || account.status === "deleted" || account.status === "disabled") return null;
   if (data.role === "admin" && account.status !== "active") return null;
   return data;
@@ -166,7 +170,20 @@ export const cloudLogin = createServerFn({ method: "POST" })
     const db = await admin();
     const id = data.identifier.toLowerCase().trim();
     const idDigits = onlyDigits(id);
-    const { data: rows } = await db.from("platform_accounts").select("*");
+    const identityQuery = db
+      .from("platform_accounts")
+      .select("email,username,phone,role,status,data,password_hash")
+      .or(`email.eq.${id},username.eq.${id}`)
+      .limit(1);
+    const phoneQuery = idDigits
+      ? db
+          .from("platform_accounts")
+          .select("email,username,phone,role,status,data,password_hash")
+          .ilike("phone", `%${idDigits}%`)
+          .limit(1)
+      : Promise.resolve({ data: [] as (Row & { password_hash: string })[] });
+    const [identityResult, phoneResult] = await Promise.all([identityQuery, phoneQuery]);
+    const rows = [...(identityResult.data ?? []), ...(phoneResult.data ?? [])];
     const list = (rows ?? []) as (Row & { password_hash: string })[];
     const match = list.find(
       r => r.email === id || r.username === id || (!!idDigits && onlyDigits(r.phone ?? "") === idDigits),
@@ -197,8 +214,14 @@ export const cloudListAccounts = createServerFn({ method: "POST" })
     const actor = await sessionOwner(data.token);
     if (!actor || actor.role !== "admin") return { ok: false as const, error: "Not authorised." };
     const db = await admin();
-    const { data: rows, error } = await db.from("platform_accounts").select("*").order("created_at", { ascending: true });
-    const { data: cleared, error: clearError } = await db.from("platform_cleared_accounts").select("email");
+    const [accountResult, clearedResult] = await Promise.all([
+      db.from("platform_accounts")
+        .select("email,username,phone,role,status,data,created_at")
+        .order("created_at", { ascending: true }),
+      db.from("platform_cleared_accounts").select("email"),
+    ]);
+    const { data: rows, error } = accountResult;
+    const { data: cleared, error: clearError } = clearedResult;
     if (error || clearError) return { ok: false as const, error: "Could not load accounts." };
     return { ok: true as const, accounts: ((rows ?? []) as Row[]).map(toAccount), clearedEmails: (cleared ?? []).map(a => a.email) };
   });
@@ -271,76 +294,6 @@ export const cloudRenameAccount = createServerFn({ method: "POST" })
     return { ok: true as const };
   });
 
-/** Admin-only: update a user's login and contact details through the central account RPC. */
-export const adminUpdateUserAccount = createServerFn({ method: "POST" })
-  .inputValidator((d: {
-    token?: string;
-    targetEmail: string;
-    newEmail: string;
-    newUsername: string;
-    newPhone: string;
-    newPassword?: string;
-  }) => d)
-  .handler(async ({ data }) => {
-    const actor = await sessionOwner(data.token);
-    if (!actor || actor.role !== "admin" || !data.token) {
-      return { ok: false as const, error: "Not authorised." };
-    }
-
-    const { data: result, error } = await (await admin()).rpc("admin_update_user_account", {
-      _token: data.token,
-      _target_email: data.targetEmail,
-      _new_email: data.newEmail,
-      _new_username: data.newUsername,
-      _new_phone: data.newPhone,
-      _new_password: data.newPassword || null,
-    });
-    if (error) {
-      console.error("admin_update_user_account failed", error.message);
-      const message = error.message.toUpperCase();
-      if (message.includes("EMAIL_ALREADY_IN_USE") || message.includes("ACCOUNT_PERMANENTLY_CLEARED")) {
-        return { ok: false as const, error: "Email already in use." };
-      }
-      if (message.includes("USERNAME_ALREADY_IN_USE")) {
-        return { ok: false as const, error: "Username already in use." };
-      }
-      if (message.includes("PHONE_ALREADY_IN_USE")) {
-        return { ok: false as const, error: "Phone number already in use." };
-      }
-      if (message.includes("NEW_PASSWORD_REQUIRED")) {
-        return { ok: false as const, error: "Enter a new password when changing the email address." };
-      }
-      if (message.includes("INVALID_PASSWORD")) {
-        return { ok: false as const, error: "New password must be at least 6 characters." };
-      }
-      if (message.includes("INVALID_USER_DETAILS")) {
-        return { ok: false as const, error: "Enter a valid email address, username, and phone number." };
-      }
-      if (message.includes("NOT_AUTHORISED")) {
-        return { ok: false as const, error: "Not authorised." };
-      }
-      if (message.includes("USER_NOT_FOUND")) {
-        return { ok: false as const, error: "User account not found." };
-      }
-      return { ok: false as const, error: "Could not update user details." };
-    }
-    if (!result || typeof result !== "object" || Array.isArray(result)) {
-      return { ok: false as const, error: "The server returned an invalid account response." };
-    }
-    const account = result as { email?: unknown; username?: unknown; phone?: unknown };
-    if (typeof account.email !== "string" || typeof account.username !== "string") {
-      return { ok: false as const, error: "The server returned an invalid account response." };
-    }
-    return {
-      ok: true as const,
-      account: {
-        email: account.email,
-        username: account.username,
-        phone: typeof account.phone === "string" ? account.phone : "",
-      },
-    };
-  });
-
 export const cloudSignOut = createServerFn({ method: "POST" })
   .inputValidator((d: { token?: string }) => d)
   .handler(async ({ data }) => {
@@ -359,4 +312,46 @@ export const cloudClearDeletedAccounts = createServerFn({ method: "POST" })
     const { data: result, error } = await db.rpc("admin_clear_deleted_accounts", { _token: data.token, _emails: data.emails });
     if (error) return { ok: false as const, error: "Only deleted user accounts can be cleared. Refresh the list and try again." };
     return { ok: true as const, emails: (result as { emails: string[] }).emails };
+  });
+
+/** Administrator-only account edit. The database RPC owns uniqueness checks and password hashing. */
+export const adminUpdateUserAccount = createServerFn({ method: "POST" })
+  .inputValidator((d: {
+    token?: string;
+    targetEmail: string;
+    newEmail: string;
+    newUsername: string;
+    newPhone: string;
+    newPassword?: string;
+  }) => d)
+  .handler(async ({ data }) => {
+    const actor = await sessionOwner(data.token);
+    if (!actor || actor.role !== "admin" || !data.token) {
+      return { ok: false as const, error: "Not authorised." };
+    }
+    const db = await admin();
+    const { data: result, error } = await db.rpc("admin_update_user_account", {
+      _token: data.token,
+      _target_email: data.targetEmail.toLowerCase().trim(),
+      _new_email: data.newEmail.toLowerCase().trim(),
+      _new_username: data.newUsername.toLowerCase().trim(),
+      _new_phone: data.newPhone.trim() || null,
+      _new_password: data.newPassword || null,
+    });
+    if (error) {
+      const message =
+        error.message.includes("EMAIL_IN_USE") ? "Email already in use."
+          : error.message.includes("USERNAME_IN_USE") ? "Username already in use."
+            : error.message.includes("INVALID_EMAIL") ? "Enter a valid email address."
+              : error.message.includes("INVALID_USERNAME") ? "Enter a valid username."
+                : error.message.includes("INVALID_PASSWORD") ? "Password must be at least 6 characters."
+                  : error.message.includes("NOT_AUTHORISED") ? "Not authorised."
+                    : error.message.includes("TARGET_NOT_FOUND") ? "User not found."
+                      : "Could not update user details.";
+      return { ok: false as const, error: message };
+    }
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      return { ok: false as const, error: "Could not update user details." };
+    }
+    return { ok: true as const, account: toAccount(result as Row) };
   });

@@ -1,4 +1,4 @@
-const STATIC_CACHE = "quantyra-static-v1";
+const STATIC_CACHE = "quantyra-static-v2";
 const PRODUCT_CACHE = "quantyra-public-products-v1";
 const CACHE_PREFIX = "quantyra-";
 const PRECACHE_URLS = ["/images/quantyra-logo.png", "/images/world-map-bg.png"];
@@ -66,19 +66,22 @@ self.addEventListener("fetch", (event) => {
     /\.(?:avif|css|eot|gif|ico|jpe?g|js|otf|png|svg|ttf|webp|woff2?)$/i.test(url.pathname);
   if (!isStaticAsset) return;
 
-  const cachePromise = caches.open(STATIC_CACHE);
-  const networkPromise = fetch(request);
-  const updatePromise = Promise.all([cachePromise, networkPromise]).then(([cache, response]) => {
-    if (response.ok) return cache.put(request, response.clone());
-  });
-  event.waitUntil(
-    updatePromise.catch((error) => {
-      console.warn("Static asset cache update failed.", error);
-    }),
-  );
   event.respondWith(
-    cachePromise.then(async (cache) => {
-      return (await cache.match(request)) ?? (await networkPromise);
+    caches.open(STATIC_CACHE).then(async (cache) => {
+      const cached = await cache.match(request);
+      if (cached) {
+        event.waitUntil(
+          fetch(request)
+            .then((response) => {
+              if (response.ok) return cache.put(request, response.clone());
+            })
+            .catch(() => undefined),
+        );
+        return cached;
+      }
+      const response = await fetch(request);
+      if (response.ok) await cache.put(request, response.clone());
+      return response;
     }),
   );
 });

@@ -4,6 +4,7 @@ import { mergeCentralTrades } from "./trade-sync";
 import { pendingInvestmentRequest } from "./investment-policy";
 import { subscribeFinancialChanges, notifyFinancialChange } from "./financial-live";
 import { collectRewardFn, deleteRewardFn, listRewardsFn, saveRewardsFn } from "./rewards.functions";
+import { withTimeout } from "./async";
 
 export type UserAccount = {
   id: number;
@@ -351,7 +352,10 @@ async function pushAiBot(cfg: AiBotSettings) {
       import("@/lib/demo-auth"),
     ]);
     await cloudSaveSetting({ data: { token: getCloudToken(), key: AI_BOT_KEY, value: cfg } });
-  } catch { /* ignore */ }
+  } catch (error) {
+    const { toast } = await import("sonner");
+    toast.error(error instanceof Error ? error.message : "Could not update payment.");
+  }
 }
 
 /* ---- Payment methods shared through the backend ----
@@ -545,7 +549,7 @@ async function adminAdjust(email: string, delta: number, kind = "admin"): Promis
   if (!delta) return false;
   try {
     const { adminAdjustBalance } = await import("@/lib/balance.functions");
-    const res = await adminAdjustBalance({ data: { token: await cloudToken(), email, delta, kind, ref: crypto.randomUUID() } });
+    const res = await withTimeout(adminAdjustBalance({ data: { token: await cloudToken(), email, delta, kind, ref: crypto.randomUUID() } }));
     if (!res.ok) {
       const { toast } = await import("sonner");
       toast.error(res.error);
@@ -559,7 +563,7 @@ async function adminAdjust(email: string, delta: number, kind = "admin"): Promis
     return false;
   }
   notifyFinancialChange();
-  await pullServer();
+  void pullServer();
   void import("@/lib/wallet-store").then(({ refreshBalance }) => refreshBalance(email.toLowerCase().trim()))
     .catch(error => console.warn("Wallet refresh failed after admin adjustment", error instanceof Error ? error.message : "Unknown error"));
   return true;
@@ -569,7 +573,7 @@ async function adminAdjustEarnings(email: string, delta: number): Promise<boolea
   if (!delta) return false;
   try {
     const { adminAdjustEarnings: adjust } = await import("@/lib/balance.functions");
-    const res = await adjust({ data: { token: await cloudToken(), email, delta, ref: crypto.randomUUID() } });
+    const res = await withTimeout(adjust({ data: { token: await cloudToken(), email, delta, ref: crypto.randomUUID() } }));
     if (!res.ok) {
       const { toast } = await import("sonner");
       toast.error(res.error);
@@ -578,7 +582,7 @@ async function adminAdjustEarnings(email: string, delta: number): Promise<boolea
     serverEarnings.set(email.toLowerCase().trim(), res.amount);
     listeners.forEach(l => l());
     notifyFinancialChange();
-    await pullServer();
+    void pullServer();
     return true;
   } catch (error) {
     const { toast } = await import("sonner");
@@ -723,12 +727,12 @@ export const adminActions = {
       ...(input.destination ? { destination: input.destination } : {}),
     };
     const { submitPaymentFn } = await import("@/lib/balance.functions");
-    const result = await submitPaymentFn({ data: { token: await cloudToken(), payment } });
+    const result = await withTimeout(submitPaymentFn({ data: { token: await cloudToken(), payment } }));
     if (!result.ok) throw new Error(result.error);
     set(s => ({ ...s, payments: [payment, ...s.payments.filter(p => p.id !== payment.id)] }));
     unsynced.delete(payment.id);
-    await pullServer();
     notifyFinancialChange();
+    void pullServer();
     return payment;
   },
   /** Approving credits (deposit) or debits (withdrawal) the user balance instantly. */
@@ -741,11 +745,11 @@ export const adminActions = {
         // Make sure the request exists centrally (e.g. created right before auto-approval).
         if (unsynced.has(id)) {
           const { submitPaymentFn } = await import("@/lib/balance.functions");
-          await submitPaymentFn({ data: { token: await cloudToken(), payment: p } });
+          await withTimeout(submitPaymentFn({ data: { token: await cloudToken(), payment: p } }));
           unsynced.delete(id);
         }
         const decidedAt = new Date().toISOString().slice(0, 16).replace("T", " ");
-        const res = await decidePaymentFn({ data: { token: await cloudToken(), id, ok, decidedAt } });
+        const res = await withTimeout(decidePaymentFn({ data: { token: await cloudToken(), id, ok, decidedAt } }));
         if (!res.ok) { 
           const { toast } = await import("sonner"); 
           toast.error(res.error); 
@@ -759,9 +763,9 @@ export const adminActions = {
           }));
         }
       } catch { /* ignore */ }
-      await pullServer();
+      void pullServer();
       const { refreshBalance } = await import("@/lib/wallet-store");
-      await refreshBalance(p.email);
+      void refreshBalance(p.email);
     })();
   },
   /**

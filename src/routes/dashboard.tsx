@@ -1,7 +1,9 @@
+import { Suspense, lazy } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { LanguageSelector } from "@/components/LanguageSelector";
 import { useLiveMarkets } from "@/lib/markets";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   getSession, logout, findAccount, updateProfile, changePassword, getReferrals,
   type Session, type Account,
@@ -15,29 +17,41 @@ import { MembershipBadge, MembershipPanel } from "@/components/MembershipPanel";
 import { KycPanel, KycStatusBadge } from "@/components/KycPanel";
 import { ImpersonationBar } from "@/components/ImpersonationBar";
 import { SecurityPanel } from "@/components/SecurityPanel";
-import { TradePanel } from "@/components/TradePanel";
-import { PortfolioPanel } from "@/components/PortfolioPanel";
-import { WalletPanel } from "@/components/WalletPanel";
-import { CommunityPanel } from "@/components/CommunityPanel";
-import { NotificationsPanel } from "@/components/NotificationsPanel";
-import { RewardsPanel } from "@/components/RewardsPanel";
-import { LoanPanel } from "@/components/LoanPanel";
 import { useNotifications } from "@/lib/notifications-store";
 import LiveToasts from "@/components/LiveToasts";
 import { AssetLogo } from "@/components/InstrumentIcon";
 import { QuantyraMark } from "@/components/Logo";
 import { ImageWithFallback } from "@/components/ImageWithFallback";
 import { localImageSource } from "@/lib/local-image-source";
-import { FundsLockPanel } from "@/components/FundsLockPanel";
-import { AutoInvestPanel, useAutoInvestEngine } from "@/components/AutoInvestPanel";
 import { useFunds } from "@/lib/funds-store";
 import { useWallet } from "@/lib/wallet-store";
 import { useDashboardMessage } from "@/lib/dashboard-message";
-import { DashboardOverview } from "@/components/DashboardOverview";
 import { Button } from "@/components/ui/button";
 import { useDisplayCurrency } from "@/lib/currency-store";
 import { useTradeApprovalSync } from "@/lib/trade-approval";
 import { activeInvestmentCapital, useUserFinancialSnapshot } from "@/lib/user-financials";
+
+// Lazy-loaded components
+const DashboardOverview = lazy(() => import("@/components/DashboardOverview").then(m => ({ default: m.DashboardOverview })));
+const FundsLockPanel = lazy(() => import("@/components/FundsLockPanel").then(m => ({ default: m.FundsLockPanel })));
+const AutoInvestPanel = lazy(() => import("@/components/AutoInvestPanel").then(m => ({ default: m.AutoInvestPanel })));
+const TradePanel = lazy(() => import("@/components/TradePanel").then(m => ({ default: m.TradePanel })));
+const WalletPanel = lazy(() => import("@/components/WalletPanel").then(m => ({ default: m.WalletPanel })));
+const PortfolioPanel = lazy(() => import("@/components/PortfolioPanel").then(m => ({ default: m.PortfolioPanel })));
+const CommunityPanel = lazy(() => import("@/components/CommunityPanel").then(m => ({ default: m.CommunityPanel })));
+const NotificationsPanel = lazy(() => import("@/components/NotificationsPanel").then(m => ({ default: m.NotificationsPanel })));
+const RewardsPanel = lazy(() => import("@/components/RewardsPanel").then(m => ({ default: m.RewardsPanel })));
+const LoanPanel = lazy(() => import("@/components/LoanPanel").then(m => ({ default: m.LoanPanel })));
+
+// Skeleton Placeholder
+const PanelSkeleton = () => (
+  <div className="space-y-4 p-4">
+    <Skeleton className="h-8 w-1/3" />
+    <Skeleton className="h-32 w-full" />
+    <Skeleton className="h-32 w-full" />
+  </div>
+);
+
 
 
 export const Route = createFileRoute("/dashboard")({
@@ -98,7 +112,6 @@ function Dashboard() {
   const { locked } = useFunds();
   const available = Math.max(0, balance - locked);
   useTradeApprovalSync();
-  useAutoInvestEngine(balance, useCallback((cost: number) => setBalance(b => b - cost), [setBalance]));
 
   useEffect(() => {
     const s = getSession();
@@ -215,22 +228,40 @@ function Dashboard() {
       </div>
 
       <main className="user-panel-main mx-auto max-w-[1680px] space-y-4 px-4 pt-4 md:px-6">
-        {tab === "home" && <DashboardOverview email={session.email} name={session.name} accountId={financialSnapshot.account.data.referralCode?.toString() ?? "—"} balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} available={available} currency={currency} fxRate={fxRate} hidden={hideBalance} onCurrency={setCurrency} onHide={() => setHideBalance(v => !v)} markets={liveMarkets} financialSnapshot={financialSnapshot} onNavigate={(next, mode) => { if (mode) setWalletMode(mode); if (next === "account") setAccountView("membership"); setTab(next); }} />}
+        {tab === "home" && (
+          <Suspense fallback={<PanelSkeleton />}>
+            <DashboardOverview email={session.email} name={session.name} accountId={financialSnapshot.account.data.referralCode?.toString() ?? "—"} balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} available={available} currency={currency} fxRate={fxRate} hidden={hideBalance} onCurrency={setCurrency} onHide={() => setHideBalance(v => !v)} markets={liveMarkets} financialSnapshot={financialSnapshot} onNavigate={(next, mode) => { if (mode) setWalletMode(mode); if (next === "account") setAccountView("membership"); setTab(next); }} />
+          </Suspense>
+        )}
 
-        {tab === "lock" && <FundsLockPanel balance={balance} onBack={() => setTab("home")} />}
+        {tab === "lock" && (
+          <Suspense fallback={<PanelSkeleton />}>
+            <FundsLockPanel balance={balance} onBack={() => setTab("home")} />
+          </Suspense>
+        )}
 
-        {tab === "autoinvest" && <AutoInvestPanel balance={balance} onBack={() => setTab("home")} />}
+        {tab === "autoinvest" && (
+          <Suspense fallback={<PanelSkeleton />}>
+            <AutoInvestPanel balance={balance} onBack={() => setTab("home")} />
+          </Suspense>
+        )}
 
         {tab === "trade" && (
-          <TradePanel balance={available} email={session.email} onPlaced={(cost) => setBalance(b => b - cost)} onCredit={(amount) => setBalance(b => b + amount)} initialConvert={pendingConvert} onConvertHandled={() => setPendingConvert(undefined)} />
+          <Suspense fallback={<PanelSkeleton />}>
+            <TradePanel balance={available} email={session.email} onPlaced={(cost) => setBalance(b => b - cost)} onCredit={(amount) => setBalance(b => b + amount)} initialConvert={pendingConvert} onConvertHandled={() => setPendingConvert(undefined)} />
+          </Suspense>
         )}
 
         {tab === "wallet" && (
-          <WalletPanel key={walletMode} initialMode={walletMode} balance={balance} profitBalance={profitBalance} email={session.email} name={session.name} available={available} financialSnapshot={financialSnapshot} />
+          <Suspense fallback={<PanelSkeleton />}>
+            <WalletPanel key={walletMode} initialMode={walletMode} balance={balance} profitBalance={profitBalance} email={session.email} name={session.name} available={available} financialSnapshot={financialSnapshot} />
+          </Suspense>
         )}
 
         {tab === "portfolio" && (
-          <PortfolioPanel balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} email={session.email} onTrade={() => setTab("trade")} onClosed={() => {}} onConvert={(sym) => { setPendingConvert(sym); setTab("trade"); }} financialSnapshot={financialSnapshot} />
+          <Suspense fallback={<PanelSkeleton />}>
+            <PortfolioPanel balance={balance} profitBalance={profitBalance} activeInvestedCapital={activeInvestedCapital} email={session.email} onTrade={() => setTab("trade")} onClosed={() => {}} onConvert={(sym) => { setPendingConvert(sym); setTab("trade"); }} financialSnapshot={financialSnapshot} />
+          </Suspense>
         )}
 
 
@@ -253,14 +284,30 @@ function Dashboard() {
           />
         )}
 
+        {tab === "notifications" && (
+          <Suspense fallback={<PanelSkeleton />}>
+            <NotificationsPanel />
+          </Suspense>
+        )}
 
-        {tab === "notifications" && <NotificationsPanel />}
+        {tab === "rewards" && (
+          <Suspense fallback={<PanelSkeleton />}>
+            <RewardsPanel email={session.email} />
+          </Suspense>
+        )}
 
-        {tab === "rewards" && <RewardsPanel email={session.email} />}
+        {tab === "loan" && (
+          <Suspense fallback={<PanelSkeleton />}>
+            <LoanPanel />
+          </Suspense>
+        )}
 
-        {tab === "loan" && <LoanPanel />}
+        {tab === "community" && (
+          <Suspense fallback={<PanelSkeleton />}>
+            <CommunityPanel />
+          </Suspense>
+        )}
 
-        {tab === "community" && <CommunityPanel />}
 
         {tab === "more" && (
           <section className="space-y-3">

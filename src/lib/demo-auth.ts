@@ -841,14 +841,13 @@ export function adminUpdateAccount(
     if (!patch.name.trim()) return { ok: false, error: "Name cannot be empty." };
     next.name = patch.name.trim();
   }
+  if (patch.phone !== undefined) next.phone = patch.phone.trim();
   if (patch.username !== undefined) {
     const username = patch.username.toLowerCase().trim();
     if (!username) return { ok: false, error: "Username cannot be empty." };
-    if (list.some((a, i) => i !== idx && a.username.toLowerCase().trim() === username))
-      return { ok: false, error: "Username already in use." };
+    if (list.some((a, i) => i !== idx && a.username === username)) return { ok: false, error: "That username is already in use." };
     next.username = username;
   }
-  if (patch.phone !== undefined) next.phone = patch.phone.trim();
   if (patch.email !== undefined) {
     const e = patch.email.toLowerCase().trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return { ok: false, error: "Enter a valid email address." };

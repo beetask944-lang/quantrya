@@ -189,16 +189,13 @@ export const listTradesFn = createServerFn({ method: "POST" })
       if (error) return { ok: false as const, trades: [] as any[] };
       rows.push(...(((snapshot as { trades?: any[] } | null)?.trades) ?? []));
     } else {
-      for (let from = 0; ; from += 1000) {
-        const { data: page, error } = await database
-          .from("platform_trades")
-          .select("id, email, data, created_at")
-          .order("created_at", { ascending: false })
-          .range(from, from + 999);
-        if (error) return { ok: false as const, trades: [] as any[] };
-        rows.push(...(page ?? []));
-        if ((page ?? []).length < 1000) break;
-      }
+      const { data: page, error } = await database
+        .from("platform_trades")
+        .select("id,email,data,created_at")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) return { ok: false as const, trades: [] as any[] };
+      rows.push(...(page ?? []));
     }
     return { ok: true as const, trades: (rows ?? []).map((r: any) => ({ ...r.data, serverId: Number(r.id), email: r.email })) };
   });

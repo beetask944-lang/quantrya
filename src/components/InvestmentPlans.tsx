@@ -10,6 +10,7 @@ import { DeleteTradeButton } from '@/components/DeleteTradeButton';
 import { Play } from 'lucide-react';
 import { InstrumentIcon } from '@/components/InstrumentIcon';
 import { refreshBalance } from '@/lib/wallet-store';
+import { withTimeout } from '@/lib/async';
 import type { TradeOutcomeTiming } from '@/lib/admin-store';
 
 type PortfolioPlanView = { tab: 'positions' | 'orders' | 'history'; query: string; hideValues: boolean; onCounts: (counts: { ongoing: number; pending: number; history: number }) => void };
@@ -40,13 +41,23 @@ export function InvestmentPlans({ admin = false, email, hideHeading = false, ear
     actionLock.current = true;
     setBusy(row.id); setMessage('');
     try {
-      const result = await act({ data: { token: getCloudToken() ?? '', id: row.id, action, profit, profitTiming } });
+      const result = await withTimeout(act({ data: { token: getCloudToken() ?? '', id: row.id, action, profit, profitTiming } }));
+      setRows(current => current.map(item => item.id !== row.id ? item : {
+        ...item,
+        ...(action === 'request-close' ? { close_status: 'pending' as const } : {}),
+        ...(action === 'approve-close' && result.result === 'approved' ? { status: 'closed' as const, close_status: 'approved' as const } : {}),
+        ...(action === 'reject-close' ? { close_status: 'rejected' as const } : {}),
+        ...(action === 'approve' ? { status: 'active' as const } : {}),
+        ...(action === 'reject' ? { status: 'rejected' as const } : {}),
+        ...(action === 'approve-collect' ? { collect_status: 'approved' as const, pending_collect: 0 } : {}),
+        ...(action === 'reject-collect' ? { collect_status: 'rejected' as const, pending_collect: 0 } : {}),
+      }));
       if (action === 'collect' && result.result === 'submitted') {
         setRows(current => current.map(item => item.id === row.id ? { ...item, collect_status: 'pending', pending_collect: result.pendingAmount ?? 0 } : item));
       }
       setMessage(action === 'approve-close' && result.result === 'approved' ? 'Ended/Closed' : result.result === 'running' ? 'Running' : result.result === 'already-running' ? 'Already continued' : result.result === 'submitted' ? admin ? 'Submitted' : 'Pending' : result.result === 'approved' ? 'Approved' : result.result === 'rejected' ? 'Rejected' : 'Updated');
-      await refresh();
-      await refreshBalance(row.email);
+      void refresh();
+      void refreshBalance(row.email);
       notifyFinancialChange();
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to update investment.'); }
     finally { actionLock.current = false; setBusy(null); }
@@ -151,9 +162,16 @@ export function ProfitCollectRequests() {
     actionLock.current = true;
     setBusy(row.id); setMessage('');
     try {
-      const r = await act({ data: { token: getCloudToken() ?? '', id: row.id, action } });
+      const r = await withTimeout(act({ data: { token: getCloudToken() ?? '', id: row.id, action } }));
+      setRows(current => current.map(item => item.id !== row.id ? item : {
+        ...item,
+        ...(action === 'approve-close' ? { status: 'closed' as const, close_status: 'approved' as const } : {}),
+        ...(action === 'reject-close' ? { close_status: 'rejected' as const } : {}),
+        ...(action === 'approve-collect' ? { collect_status: 'approved' as const, pending_collect: 0 } : {}),
+        ...(action === 'reject-collect' ? { collect_status: 'rejected' as const, pending_collect: 0 } : {}),
+      }));
       setMessage(r.result === 'approved' ? action === 'approve-close' ? 'Ended/Closed' : 'Approved' : 'Rejected');
-      await refresh(); notifyFinancialChange();
+      void refresh(); notifyFinancialChange();
     } catch (e) { setMessage(e instanceof Error ? e.message : 'Unable to update.'); }
     finally { actionLock.current = false; setBusy(null); }
   }
