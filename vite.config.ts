@@ -31,9 +31,17 @@ export default defineConfig({
     tsconfigPaths(),
     tanstackStart({ server: { entry: "server" } }),
     viteReact(),
-    nitro({ preset: "vercel" }),
+    nitro({
+      preset: "vercel",
+      externals: {
+        inline: ["@supabase/supabase-js", "@supabase/functions-js", "tslib"],
+      },
+    }),
     assetCompression(),
   ],
+  ssr: {
+    noExternal: ["@supabase/supabase-js", "@supabase/functions-js", "tslib"],
+  },
   build: {
     minify: "esbuild",
     cssMinify: "esbuild",

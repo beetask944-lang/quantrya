@@ -1,0 +1,1 @@
+import{Ln as r,W as t}from"./vendor-tanstack-CjzfGRvm.mjs";import{j as a}from"./quotes.server-sHbuRnlx.mjs";var o=r({id:"e8cd03299e91fc3dacb3e2248cfdae848fb583866b14e8f2696b27f2545e04a2",name:"getLiveQuotes",filename:"src/lib/quotes.functions.ts"},e=>c.__executeServer(e)),c=t({method:"GET"}).handler(o,async()=>a());export{o as getLiveQuotes_createServerFn_handler};
