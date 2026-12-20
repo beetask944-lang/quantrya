@@ -73,9 +73,13 @@ function ResetPasswordPage() {
         <form onSubmit={submit} className="mt-5 space-y-4">
           {!search.token && (
             <div>
-              <label className="auth-label">Reset token</label>
+              <label className="auth-label">Recovery Token</label>
               <input value={token} onChange={e => setToken(e.target.value)} required
-                placeholder="Paste reset token" className="auth-input" />
+                autoComplete="off" autoCapitalize="none" spellCheck={false}
+                placeholder="Paste your recovery token" className="auth-input" />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Copy the token shown beneath the Reset Password button in your email.
+              </p>
             </div>
           )}
           <div>

@@ -490,7 +490,10 @@ export const requestPasswordReset = createServerFn({ method: "POST" })
         <div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;color:#0f172a">
           <h1 style="font-size:24px">Reset your Quantyra password</h1>
           <p>We received a request to reset your account password. This link expires in 15 minutes.</p>
-          <p style="margin:28px 0"><a href="${resetUrl}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#16a34a;color:#fff;text-decoration:none;font-weight:bold">Reset password</a></p>
+          <p style="margin:28px 0"><a href="${resetUrl}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#16a34a;color:#fff;text-decoration:none;font-weight:bold">Reset Password</a></p>
+          <p style="margin:20px 0 8px;font-size:14px;font-weight:bold">Recovery Token</p>
+          <p style="margin:0;padding:12px;border-radius:8px;background:#f1f5f9;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.5;overflow-wrap:anywhere;user-select:all">${rawToken}</p>
+          <p style="margin:8px 0 20px;color:#64748b;font-size:13px">Copy this token if the Reset Password button does not open. It expires in 15 minutes.</p>
           <p>If the button does not work, copy and paste this link:</p>
           <p><a href="${resetUrl}">${resetUrl}</a></p>
           <p style="color:#64748b;font-size:13px">If you did not request this, you can safely ignore this email.</p>
