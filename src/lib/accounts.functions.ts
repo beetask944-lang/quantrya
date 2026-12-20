@@ -194,16 +194,28 @@ export const cloudLogin = createServerFn({ method: "POST" })
     if (match.status === "disabled" || match.status === "deleted")
       return { ok: false as const, error: "This account is not available. Contact support." };
 
-    const { data: session } = await db
+    const { data: session, error: sessionError } = await db
       .from("platform_sessions")
       .insert({ email: match.email, role: match.role })
       .select("token")
       .single();
+    if (sessionError || !session?.token) {
+      return { ok: false as const, error: "Could not start your session. Please try again." };
+    }
+
+    const [walletResult, earningsResult] = await Promise.all([
+      db.from("platform_wallets").select("balance").eq("email", match.email).maybeSingle(),
+      db.from("platform_earnings").select("amount").eq("email", match.email).maybeSingle(),
+    ]);
 
     return {
       ok: true as const,
-      token: (session as { token: string } | null)?.token ?? null,
+      token: session.token,
       account: toAccount(match),
+      initialBalances: {
+        balance: Number(walletResult.data?.balance ?? 0),
+        profitBalance: Number(earningsResult.data?.amount ?? 0),
+      },
     };
   });
 

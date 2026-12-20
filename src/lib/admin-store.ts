@@ -6,6 +6,42 @@ import { subscribeFinancialChanges, notifyFinancialChange } from "./financial-li
 import { collectRewardFn, deleteRewardFn, listRewardsFn, saveRewardsFn } from "./rewards.functions";
 import { withTimeout } from "./async";
 
+type AdminDashboardSnapshot = {
+  ok: true;
+  wallets: Array<{ email: string; balance: number }>;
+  earnings: Array<{ email: string; amount: number }>;
+  payments: Array<{
+    id: number;
+    email: string;
+    status: string;
+    data: Record<string, unknown>;
+    created_at: string;
+  }>;
+  holdings: Array<{
+    email: string;
+    sym: string;
+    name: string;
+    units: number;
+    cost_usd: number;
+    pnl_adjustment: number;
+  }>;
+  trades: Array<{ id: number; email: string; data: Record<string, unknown>; created_at: string }>;
+  investments: Array<{
+    id: number;
+    email: string;
+    data: import("./markets").Position & {
+      finalProfit?: number;
+      profitOverride?: number;
+      pendingProfitOverride?: number;
+      openedAt?: string;
+    };
+    status: "pending" | "active" | "closed" | "rejected" | "deleted";
+    opened_at: string | null;
+    collected: number;
+    profit_adjustment: number;
+  }>;
+};
+
 export type UserAccount = {
   id: number;
   name: string;
@@ -471,9 +507,10 @@ export async function pullServer() {
     const dashboard = await withTimeout(fns.getAdminDashboardSnapshot({ data: { token } }));
     if (await cloudToken() !== token || generation !== financialCacheGeneration) return;
     if (!dashboard.ok) throw new Error(dashboard.error);
+    const snapshot = dashboard as AdminDashboardSnapshot;
     const pay = {
       ok: true as const,
-      payments: dashboard.payments.map(row => ({
+      payments: snapshot.payments.map(row => ({
         ...row.data,
         id: Number(row.id),
         email: row.email,
@@ -483,15 +520,15 @@ export async function pullServer() {
     };
     const bal = {
       ok: true as const,
-      balances: Object.fromEntries(dashboard.wallets.map(row => [row.email, Number(row.balance)])),
+      balances: Object.fromEntries(snapshot.wallets.map(row => [row.email, Number(row.balance)])),
     };
     const earnings = {
       ok: true as const,
-      earnings: Object.fromEntries(dashboard.earnings.map(row => [row.email, Number(row.amount)])),
+      earnings: Object.fromEntries(snapshot.earnings.map(row => [row.email, Number(row.amount)])),
     };
     const hld = {
       ok: true as const,
-      holdings: dashboard.holdings.map(row => ({
+      holdings: snapshot.holdings.map(row => ({
         email: row.email,
         sym: row.sym,
         name: row.name,
@@ -502,9 +539,13 @@ export async function pullServer() {
     };
     const trd = {
       ok: true as const,
-      trades: dashboard.trades.map(row => ({ ...row.data, serverId: Number(row.id), email: row.email })),
+      trades: snapshot.trades.map(row => ({
+        ...row.data,
+        serverId: Number(row.id),
+        email: row.email,
+      })) as Trade[],
     };
-    const plans: Trade[] = dashboard.investments.map(r => ({
+    const plans: Trade[] = snapshot.investments.map(r => ({
       id: r.id,
       investmentId: r.id,
       email: r.email,

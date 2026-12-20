@@ -555,7 +555,7 @@ export type Database = {
         }
         Returns: Json
       }
-      get_own_financial_snapshot: {
+      get_user_dashboard_snapshot: {
         Args: { _token: string }
         Returns: Json
       }

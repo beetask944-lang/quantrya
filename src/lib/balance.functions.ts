@@ -111,7 +111,7 @@ export const getBalance = createServerFn({ method: "POST" })
     const email = norm(data.email);
     if (!actor || (actor.role !== "admin" && norm(actor.email) !== email)) return { ok: false as const, error: "Not authorised." };
     if (actor.role !== "admin") {
-      const { data: snapshot, error } = await (await db()).rpc("get_own_financial_snapshot", { _token: data.token });
+      const { data: snapshot, error } = await (await db()).rpc("get_user_dashboard_snapshot", { _token: data.token });
       if (error || !snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
         console.error("Could not load Main Balance", error?.message ?? "Invalid financial snapshot.");
         return { ok: false as const, error: "Could not load Main Balance." };
@@ -141,7 +141,7 @@ export const getProfitBalance = createServerFn({ method: "POST" })
       return { ok: false as const, error: "Not authorised." };
     }
     if (actor.role !== "admin") {
-      const { data: snapshot, error } = await (await db()).rpc("get_own_financial_snapshot", { _token: data.token });
+      const { data: snapshot, error } = await (await db()).rpc("get_user_dashboard_snapshot", { _token: data.token });
       if (error || !snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
         console.error("Could not load Profit Balance", error?.message ?? "Invalid financial snapshot.");
         return { ok: false as const, error: "Could not load Profit Balance." };
@@ -175,7 +175,7 @@ export const listProfitTransfers = createServerFn({ method: "POST" })
     }
     const transfersRows: any[] = [];
     if (actor.role !== "admin") {
-      const { data: snapshot, error } = await (await db()).rpc("get_own_financial_snapshot", { _token: data.token });
+      const { data: snapshot, error } = await (await db()).rpc("get_user_dashboard_snapshot", { _token: data.token });
       if (error) {
         console.error("Could not load profit transfer history", error.message);
         return { ok: false as const, error: "Could not load profit transfer history.", transfers: [] as ProfitTransfer[] };
@@ -397,7 +397,7 @@ export const listPayments = createServerFn({ method: "POST" })
     const database = await db();
     const rows: any[] = [];
     if (actor.role !== "admin") {
-      const { data: snapshot, error } = await database.rpc("get_own_financial_snapshot", { _token: data.token });
+      const { data: snapshot, error } = await database.rpc("get_user_dashboard_snapshot", { _token: data.token });
       if (error) {
         console.error("Could not load payment history", error.message);
         return { ok: false as const, payments: [] as any[] };

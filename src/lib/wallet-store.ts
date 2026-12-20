@@ -105,7 +105,7 @@ export async function changeBalanceRemote(email: string, delta: number, kind = "
   return false;
 }
 
-export function useWallet(email: string) {
+export function useWallet(email: string, initialBalance?: number) {
   const [, force] = useState(0);
   const key = email.toLowerCase().trim();
 
@@ -117,6 +117,14 @@ export function useWallet(email: string) {
 
   useEffect(() => {
     if (!key) return;
+    if (typeof initialBalance === "number") {
+      const next = Number.isFinite(initialBalance) ? initialBalance : 0;
+      if (cache.get(key) !== next) {
+        cache.set(key, next);
+        notify();
+      }
+      return;
+    }
     void refreshBalance(key);
     const id = window.setInterval(() => { if (!document.hidden) void refreshBalance(key); }, POLL_MS);
     const onFocus = () => void refreshBalance(key);
@@ -127,7 +135,7 @@ export function useWallet(email: string) {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [key]);
+  }, [key, initialBalance]);
 
   const balance = key ? cache.get(key) ?? 0 : 0;
 

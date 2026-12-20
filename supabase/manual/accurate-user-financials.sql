@@ -27,7 +27,7 @@ CREATE INDEX IF NOT EXISTS platform_holdings_normalized_email_idx
 CREATE INDEX IF NOT EXISTS platform_trades_normalized_email_created_idx
   ON public.platform_trades (lower(trim(email)), created_at DESC);
 
-CREATE OR REPLACE FUNCTION public.get_own_financial_snapshot(_token uuid)
+CREATE OR REPLACE FUNCTION public.get_user_dashboard_snapshot(_token uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -119,10 +119,12 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.get_own_financial_snapshot(uuid)
+REVOKE ALL ON FUNCTION public.get_user_dashboard_snapshot(uuid)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.get_own_financial_snapshot(uuid)
+GRANT EXECUTE ON FUNCTION public.get_user_dashboard_snapshot(uuid)
   TO service_role;
+
+DROP FUNCTION IF EXISTS public.get_own_financial_snapshot(uuid);
 
 CREATE OR REPLACE FUNCTION public.admin_update_user_account(
   _token uuid,

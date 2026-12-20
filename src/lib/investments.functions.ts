@@ -24,7 +24,7 @@ export const listInvestments = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const actor = await access(data.token);
     if (!actor.admin) {
-      const { data: snapshot, error } = await actor.db.rpc("get_own_financial_snapshot", { _token: data.token });
+      const { data: snapshot, error } = await actor.db.rpc("get_user_dashboard_snapshot", { _token: data.token });
       if (error) throw new Error("Unable to load investments. Confirm the accurate-user-financials SQL has been applied.");
       const rows = (snapshot as { investments?: InvestmentRecord[] } | null)?.investments;
       if (!Array.isArray(rows)) throw new Error("The investment response has an invalid shape.");

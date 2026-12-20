@@ -105,12 +105,12 @@ function Dashboard() {
   const [walletMode, setWalletMode] = useState<"deposit" | "withdraw">("deposit");
   const { unread } = useNotifications();
   const [accountView, setAccountView] = useState<AccountView>("profile");
-  const { setBalance } = useWallet(session?.email ?? "");
   const financial = useUserFinancialSnapshot(session?.email ?? "");
   const financialSnapshot = financial.snapshot ?? emptyFinancialSnapshot(session?.email ?? "");
   const balance = mainBalance(financialSnapshot);
   const profitBalance = financialSnapshot?.profitBalance ?? 0;
   const activeInvestedCapital = activeInvestmentCapital(financialSnapshot);
+  const { setBalance } = useWallet(session?.email ?? "", balance);
   const { locked } = useFunds();
   const available = Math.max(0, balance - locked);
   useTradeApprovalSync();

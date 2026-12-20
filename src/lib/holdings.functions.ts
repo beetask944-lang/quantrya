@@ -86,7 +86,7 @@ export const listHoldingsFn = createServerFn({ method: "POST" })
     const actor = await actorOf(data.token);
     if (!actor) return { ok: false as const, holdings: [] as any[] };
     if (actor.role !== "admin") {
-      const { data: snapshot, error } = await (await db()).rpc("get_own_financial_snapshot", { _token: data.token });
+      const { data: snapshot, error } = await (await db()).rpc("get_user_dashboard_snapshot", { _token: data.token });
       if (error) return { ok: false as const, holdings: [] as any[] };
       const rows = (snapshot as { holdings?: any[] } | null)?.holdings ?? [];
       return {
@@ -185,7 +185,7 @@ export const listTradesFn = createServerFn({ method: "POST" })
     const database = await db();
     const rows: any[] = [];
     if (actor.role !== "admin") {
-      const { data: snapshot, error } = await database.rpc("get_own_financial_snapshot", { _token: data.token });
+      const { data: snapshot, error } = await database.rpc("get_user_dashboard_snapshot", { _token: data.token });
       if (error) return { ok: false as const, trades: [] as any[] };
       rows.push(...(((snapshot as { trades?: any[] } | null)?.trades) ?? []));
     } else {

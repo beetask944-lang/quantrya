@@ -34,9 +34,6 @@ export default defineConfig({
     viteReact(),
     nitro({
       preset: "vercel",
-      externals: {
-        inline: ["@supabase/supabase-js", "@supabase/functions-js", "tslib"],
-      },
       noExternals: ["@supabase/supabase-js", "@supabase/functions-js", "tslib"],
     }),
     assetCompression(),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getCloudToken, getSession } from "./demo-auth";
+import { getCloudToken, getSession, type Account } from "./demo-auth";
 import { subscribeFinancialChanges } from "./financial-live";
 import { assetRequestKind } from "./investment-policy";
 import { getUserFinancialSnapshot, type UserFinancialSnapshot } from "./user-financials.functions";
@@ -9,7 +9,7 @@ import { withTimeout } from "./async";
 const POLL_MS = 5000;
 const normalizeEmail = (email: string) => email.toLowerCase().trim();
 const CACHE_PREFIX = "quantyra-financial-summary:";
-const FETCH_TIMEOUT_MS = 12_000;
+const FETCH_TIMEOUT_MS = 8_000;
 const SNAPSHOT_CHANGE_EVENT = "quantyra-financial-snapshot-change";
 
 function isSnapshot(value: unknown, email: string): value is UserFinancialSnapshot {
@@ -46,7 +46,7 @@ export function readCachedFinancialSnapshot(email: string): UserFinancialSnapsho
   }
 }
 
-function writeCachedFinancialSnapshot(email: string, snapshot: UserFinancialSnapshot) {
+export function writeCachedFinancialSnapshot(email: string, snapshot: UserFinancialSnapshot) {
   if (typeof window === "undefined") return;
   const key = normalizeEmail(email);
   if (!key || !isSnapshot(snapshot, key)) return;
@@ -55,6 +55,39 @@ function writeCachedFinancialSnapshot(email: string, snapshot: UserFinancialSnap
   } catch {
     // Session storage can be unavailable or full; the live snapshot remains authoritative.
   }
+}
+
+export function seedInitialBalances(
+  email: string,
+  balance: number,
+  profitBalance: number,
+  account?: Account,
+) {
+  const snapshot = emptyFinancialSnapshot(email);
+  snapshot.balance = Number.isFinite(balance) ? balance : 0;
+  snapshot.profitBalance = Number.isFinite(profitBalance) ? profitBalance : 0;
+  if (account) {
+    snapshot.account = {
+      ...snapshot.account,
+      username: account.username,
+      phone: account.phone ?? null,
+      status: account.status ?? "active",
+      created_at: account.registeredAt ?? "",
+      data: {
+        name: account.name,
+        referralCode: account.referralCode,
+        ...(account.referredBy ? { referredBy: account.referredBy } : {}),
+        ...(account.kyc ? { kyc: account.kyc } : {}),
+        ...(typeof account.profitTransferEnabled === "boolean"
+          ? { profitTransferEnabled: account.profitTransferEnabled }
+          : {}),
+        ...(account.profitTransferLimit !== undefined
+          ? { profitTransferLimit: account.profitTransferLimit }
+          : {}),
+      },
+    };
+  }
+  writeCachedFinancialSnapshot(email, snapshot);
 }
 
 export function patchCachedFinancialSnapshot(
@@ -174,6 +207,12 @@ export function useUserFinancialSnapshot(email: string) {
         loading: false,
         error: cause instanceof Error ? cause.message : "Could not load live financial data.",
       }));
+    } finally {
+      if (requestSequence.current === requestId && getCloudToken() === token) {
+        setState((current) =>
+          current.email === key ? { ...current, loading: false } : current,
+        );
+      }
     }
   }, [key]);
 

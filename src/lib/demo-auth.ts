@@ -551,13 +551,24 @@ export function loginWithIdentifier(identifier: string, password: string, expect
  */
 export async function signIn(identifier: string, password: string, expectedRole?: Role):
   Promise<{ ok: true; session: Session } | { ok: false; error: string }> {
+  const { withTimeout } = await import("./async");
   try {
     const { cloudLogin } = await import("@/lib/accounts.functions");
-    const res = await cloudLogin({ data: { identifier, password } });
+    const res = await withTimeout(
+      cloudLogin({ data: { identifier, password } }),
+      8_000,
+    );
     if (res.ok) {
       const remote = res.account as unknown as Account;
       if (expectedRole && remote.role !== expectedRole) return { ok: false, error: "Invalid email or password." };
       setCloudToken(res.token);
+      const { seedInitialBalances } = await import("./user-financials");
+      seedInitialBalances(
+        remote.email,
+        res.initialBalances.balance,
+        res.initialBalances.profitBalance,
+        remote,
+      );
       const list = read();
       const idx = list.findIndex(a => a.email === remote.email.toLowerCase());
       // Never let a stale server copy silently restore a locally deleted account.
@@ -579,8 +590,14 @@ export async function signIn(identifier: string, password: string, expectedRole?
     const acct = findAccount(local.email);
     if (acct) {
       const { cloudRegister, cloudLogin } = await import("@/lib/accounts.functions");
-      await cloudRegister({ data: { account: accountPayload(acct), password } });
-      const again = await cloudLogin({ data: { identifier, password } });
+      await withTimeout(
+        cloudRegister({ data: { account: accountPayload(acct), password } }),
+        8_000,
+      );
+      const again = await withTimeout(
+        cloudLogin({ data: { identifier, password } }),
+        8_000,
+      );
       if (again.ok) setCloudToken(again.token);
     }
   } catch { /* offline — the local session is still valid */ }
