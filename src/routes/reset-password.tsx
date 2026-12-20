@@ -58,7 +58,11 @@ function ResetPasswordPage() {
       }
       navigate({ to: "/login", replace: true });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not reset your password.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "The password reset request failed. Please try again.",
+      );
     } finally {
       setPending(false);
     }

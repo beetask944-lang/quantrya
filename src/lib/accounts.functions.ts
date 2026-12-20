@@ -533,16 +533,22 @@ export const resetPasswordWithToken = createServerFn({ method: "POST" })
         _new_password: data.newPassword,
       });
       if (error) {
+        console.error("complete_password_reset RPC failed", {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+        });
         const message =
           error.message.includes("INVALID_OR_EXPIRED_TOKEN") || error.message.includes("INVALID_RESET_TOKEN")
             ? "This reset link is invalid or expired. Request a new one."
             : error.message.includes("INVALID_PASSWORD")
               ? "Password must be at least 6 characters."
-              : "Could not reset your password. Please try again.";
+              : "The password reset service failed. Please try again.";
         return { ok: false as const, error: message };
       }
       if (!result || typeof result !== "object" || Array.isArray(result)) {
-        return { ok: false as const, error: "Could not reset your password. Please try again." };
+        console.error("complete_password_reset returned an invalid response", result);
+        return { ok: false as const, error: "The password reset service returned an invalid response. Please try again." };
       }
       return { ok: true as const };
     });
