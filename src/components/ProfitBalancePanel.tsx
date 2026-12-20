@@ -9,6 +9,7 @@ import {
   type ProfitTransfer,
   type ProfitTransferPolicy,
 } from "@/lib/balance.functions";
+import { patchCachedFinancialSnapshot } from "@/lib/user-financials";
 import { notifyFinancialChange } from "@/lib/financial-live";
 import { withTimeout } from "@/lib/async";
 import { refreshProfitBalance } from "@/lib/wallet-store";
@@ -120,11 +121,12 @@ export function ProfitBalancePanel({ email, balance, hidden = false }: Props) {
     setError(null);
     setNotice(null);
     try {
+      const ref = crypto.randomUUID();
       const result = await withTimeout(requestProfitTransfer({
         data: {
           token: getCloudToken() ?? undefined,
           amount: parsedAmount,
-          ref: crypto.randomUUID(),
+          ref,
         },
       }));
       if (!result.ok) {
@@ -133,6 +135,20 @@ export function ProfitBalancePanel({ email, balance, hidden = false }: Props) {
       }
       setAmount("");
       setNotice("Transfer request submitted for review.");
+      patchCachedFinancialSnapshot(owner, snapshot => ({
+        ...snapshot,
+        profitBalance: Math.max(0, snapshot.profitBalance - result.transfer.amount),
+        profitTransfers: [{
+          id: result.transfer.id,
+          email: owner,
+          amount: result.transfer.amount,
+          status: result.transfer.status,
+          request_ref: ref,
+          requested_at: result.transfer.requestedAt,
+          reviewed_at: null,
+          reviewed_by: null,
+        }, ...snapshot.profitTransfers.filter(row => row.id !== result.transfer.id)],
+      }));
       notifyFinancialChange();
       void Promise.all([loadHistory(), refreshProfitBalance(owner)]);
     } catch (cause) {

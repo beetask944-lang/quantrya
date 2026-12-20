@@ -468,23 +468,61 @@ export async function pullServer() {
     const rewards = await withTimeout(listRewardsFn({ data: { token } }));
     if (await cloudToken() !== token || generation !== financialCacheGeneration) return;
     set(s => ({ ...s, rewards }));
-    const hns = await import("@/lib/holdings.functions");
-    const { listInvestments } = await import("./investments.functions");
-    const [pay, bal, earnings, , hld] = await withTimeout(Promise.all([
-      fns.listPayments({ data: { token } }),
-      fns.listBalances({ data: { token } }),
-      fns.listAdminEarnings({ data: { token } }),
-      Promise.all([hns.listTradesFn({ data: { token } }),listInvestments({data:{token}})]).then(async ([trd,investments])=>{
-        if (await cloudToken() !== token || generation !== financialCacheGeneration) return;
-        if (trd.ok) {
-          const plans: Trade[] = investments.map(r=>({ id:r.id, investmentId:r.id,email:r.email,user:r.email,symbol:r.data.sym,side:r.data.side,qty:r.data.amount/r.data.entry,price:r.data.entry,status:r.status==="deleted"?"deleted":pendingInvestmentRequest(r)?"pending":r.status==="closed"?"closed":r.status==="active"?"open":"cancelled",pnl:r.status==="closed"?Number(r.data.finalProfit??0):r.data.profitOverride != null ? Number(r.data.profitOverride) : Number(r.profit_adjustment)-Number(r.collected),profitOverride:r.data.profitOverride ?? null,pendingProfitOverride:r.data.pendingProfitOverride ?? null,createdAt:r.opened_at??r.data.openedAt??"",segment:r.data.cls,position:r.data }));
-          const planKeys = new Set(plans.map(r => `${r.email}:${r.id}`));
-          set(s=>({...s,trades:mergeCentralTrades(s.trades,[...plans,...trd.trades.filter((t: Trade) => !planKeys.has(`${t.email}:${t.id}`))])}));
-        }
-      }),
-      hns.listHoldingsFn({ data: { token } }),
-    ]));
+    const dashboard = await withTimeout(fns.getAdminDashboardSnapshot({ data: { token } }));
     if (await cloudToken() !== token || generation !== financialCacheGeneration) return;
+    if (!dashboard.ok) throw new Error(dashboard.error);
+    const pay = {
+      ok: true as const,
+      payments: dashboard.payments.map(row => ({
+        ...row.data,
+        id: Number(row.id),
+        email: row.email,
+        status: row.status,
+        createdAt: row.data?.createdAt ?? row.created_at,
+      })),
+    };
+    const bal = {
+      ok: true as const,
+      balances: Object.fromEntries(dashboard.wallets.map(row => [row.email, Number(row.balance)])),
+    };
+    const earnings = {
+      ok: true as const,
+      earnings: Object.fromEntries(dashboard.earnings.map(row => [row.email, Number(row.amount)])),
+    };
+    const hld = {
+      ok: true as const,
+      holdings: dashboard.holdings.map(row => ({
+        email: row.email,
+        sym: row.sym,
+        name: row.name,
+        units: Number(row.units),
+        costUsd: Number(row.cost_usd),
+        pnlAdjustment: Number(row.pnl_adjustment),
+      })),
+    };
+    const trd = {
+      ok: true as const,
+      trades: dashboard.trades.map(row => ({ ...row.data, serverId: Number(row.id), email: row.email })),
+    };
+    const plans: Trade[] = dashboard.investments.map(r => ({
+      id: r.id,
+      investmentId: r.id,
+      email: r.email,
+      user: r.email,
+      symbol: r.data.sym,
+      side: r.data.side,
+      qty: r.data.amount / r.data.entry,
+      price: r.data.entry,
+      status: r.status === "deleted" ? "deleted" : pendingInvestmentRequest(r as never) ? "pending" : r.status === "closed" ? "closed" : r.status === "active" ? "open" : "cancelled",
+      pnl: r.status === "closed" ? Number(r.data.finalProfit ?? 0) : r.data.profitOverride != null ? Number(r.data.profitOverride) : Number(r.profit_adjustment) - Number(r.collected),
+      profitOverride: r.data.profitOverride ?? null,
+      pendingProfitOverride: r.data.pendingProfitOverride ?? null,
+      createdAt: r.opened_at ?? r.data.openedAt ?? "",
+      segment: r.data.cls,
+      position: r.data,
+    }));
+    const planKeys = new Set(plans.map(r => `${r.email}:${r.id}`));
+    set(s => ({ ...s, trades: mergeCentralTrades(s.trades, [...plans, ...trd.trades.filter((t: Trade) => !planKeys.has(`${t.email}:${t.id}`))]) }));
     if (hld.ok) {
       serverHoldings.clear();
       const pnl: Record<string, Record<string, number>> = {};
@@ -730,6 +768,17 @@ export const adminActions = {
     const result = await withTimeout(submitPaymentFn({ data: { token: await cloudToken(), payment } }));
     if (!result.ok) throw new Error(result.error);
     set(s => ({ ...s, payments: [payment, ...s.payments.filter(p => p.id !== payment.id)] }));
+    const { patchCachedFinancialSnapshot } = await import("./user-financials");
+    patchCachedFinancialSnapshot(payment.email, snapshot => ({
+      ...snapshot,
+      payments: [{
+        id: payment.id,
+        email: payment.email,
+        status: "pending",
+        data: { ...payment },
+        created_at: payment.createdAt,
+      }, ...snapshot.payments.filter(row => row.id !== payment.id)],
+    }));
     unsynced.delete(payment.id);
     notifyFinancialChange();
     void pullServer();
@@ -756,6 +805,19 @@ export const adminActions = {
         }
         else {
           notifyFinancialChange();
+          const { patchCachedFinancialSnapshot } = await import("./user-financials");
+          patchCachedFinancialSnapshot(p.email, snapshot => {
+            const approved = res.status === "approved";
+            const delta = approved ? (p.type === "deposit" ? p.amount : -p.amount) : 0;
+            return {
+              ...snapshot,
+              balance: Math.max(0, snapshot.balance + delta),
+              payments: snapshot.payments.map(row => row.id === id ? {
+                ...row,
+                status: approved ? "approved" : "rejected",
+              } : row),
+            };
+          });
           // After success, update local state status
           set(s => ({
             ...s,

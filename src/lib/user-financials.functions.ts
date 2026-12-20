@@ -90,7 +90,7 @@ export const getUserFinancialSnapshot = createServerFn({ method: "POST" })
   .inputValidator(z.object({ token: z.string().uuid() }))
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: result, error } = await supabaseAdmin.rpc("get_own_financial_snapshot", {
+    const { data: result, error } = await supabaseAdmin.rpc("get_user_dashboard_snapshot", {
       _token: data.token,
     });
     if (error) {

@@ -331,6 +331,39 @@ export const listAdminEarnings = createServerFn({ method: "POST" })
     return { ok: true as const, earnings };
   });
 
+/** One bounded admin dashboard read. Every table is queried in parallel with explicit columns. */
+export const getAdminDashboardSnapshot = createServerFn({ method: "POST" })
+  .inputValidator((d: { token?: string }) => d)
+  .handler(async ({ data }) => {
+    const actor = await actorOf(data.token);
+    if (!actor || actor.role !== "admin") {
+      return { ok: false as const, error: "Not authorised." };
+    }
+    const database = await db();
+    const [wallets, earnings, payments, holdings, trades, investments] = await Promise.all([
+      database.from("platform_wallets").select("email,balance").limit(100),
+      database.from("platform_earnings").select("email,amount").limit(100),
+      database.from("platform_payments").select("id,email,status,data,created_at").order("created_at", { ascending: false }).limit(100),
+      database.from("platform_holdings").select("email,sym,name,units,cost_usd,pnl_adjustment").limit(100),
+      database.from("platform_trades").select("id,email,data,created_at").order("created_at", { ascending: false }).limit(100),
+      database.from("platform_investments").select("id,email,data,status,opened_at,ends_at,collected,profit_adjustment,pending_collect,collect_status,close_status,restarted_from").order("created_at", { ascending: false }).limit(100),
+    ]);
+    const failed = [wallets, earnings, payments, holdings, trades, investments].find(result => result.error);
+    if (failed) {
+      console.error("Could not load admin dashboard snapshot", failed.error?.message);
+      return { ok: false as const, error: "Could not load admin dashboard data." };
+    }
+    return {
+      ok: true as const,
+      wallets: wallets.data ?? [],
+      earnings: earnings.data ?? [],
+      payments: payments.data ?? [],
+      holdings: holdings.data ?? [],
+      trades: trades.data ?? [],
+      investments: investments.data ?? [],
+    };
+  });
+
 /** Admin: adjust a user's earnings without storing money in browser state. */
 export const adminAdjustEarnings = createServerFn({ method: "POST" })
   .inputValidator((d: { token?: string; email: string; delta: number; ref: string }) => d)

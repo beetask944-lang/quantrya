@@ -1,4 +1,4 @@
-const STATIC_CACHE = "quantyra-static-v2";
+const STATIC_CACHE = "quantyra-static-v3";
 const PRODUCT_CACHE = "quantyra-public-products-v1";
 const CACHE_PREFIX = "quantyra-";
 const PRECACHE_URLS = ["/images/quantyra-logo.png", "/images/world-map-bg.png"];
@@ -61,24 +61,37 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  const isStaticAsset =
-    ["image", "font", "style", "script"].includes(request.destination) ||
-    /\.(?:avif|css|eot|gif|ico|jpe?g|js|otf|png|svg|ttf|webp|woff2?)$/i.test(url.pathname);
-  if (!isStaticAsset) return;
+  const isHtml = request.destination === "document" || request.headers.get("accept")?.includes("text/html");
+  const isApi = url.pathname === "/api" || url.pathname.startsWith("/api/");
+  const isHashedAsset = url.pathname.startsWith("/assets/");
+
+  if (isHtml || isApi) {
+    event.respondWith(
+      fetch(request)
+        .then(async (response) => {
+          if (response.ok) {
+            const cache = await caches.open(STATIC_CACHE);
+            await cache.put(request, response.clone());
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cached = await caches.match(request);
+          return cached ?? new Response("Offline", {
+            status: 503,
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          });
+        }),
+    );
+    return;
+  }
+
+  if (!isHashedAsset) return;
 
   event.respondWith(
     caches.open(STATIC_CACHE).then(async (cache) => {
       const cached = await cache.match(request);
-      if (cached) {
-        event.waitUntil(
-          fetch(request)
-            .then((response) => {
-              if (response.ok) return cache.put(request, response.clone());
-            })
-            .catch(() => undefined),
-        );
-        return cached;
-      }
+      if (cached) return cached;
       const response = await fetch(request);
       if (response.ok) await cache.put(request, response.clone());
       return response;

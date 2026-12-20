@@ -10,6 +10,7 @@ const POLL_MS = 5000;
 const normalizeEmail = (email: string) => email.toLowerCase().trim();
 const CACHE_PREFIX = "quantyra-financial-summary:";
 const FETCH_TIMEOUT_MS = 12_000;
+const SNAPSHOT_CHANGE_EVENT = "quantyra-financial-snapshot-change";
 
 function isSnapshot(value: unknown, email: string): value is UserFinancialSnapshot {
   if (!value || typeof value !== "object") return false;
@@ -53,6 +54,23 @@ function writeCachedFinancialSnapshot(email: string, snapshot: UserFinancialSnap
     sessionStorage.setItem(cacheKey(key), JSON.stringify(snapshot));
   } catch {
     // Session storage can be unavailable or full; the live snapshot remains authoritative.
+  }
+}
+
+export function patchCachedFinancialSnapshot(
+  email: string,
+  patch: (snapshot: UserFinancialSnapshot) => UserFinancialSnapshot,
+) {
+  const key = normalizeEmail(email);
+  const snapshot = readCachedFinancialSnapshot(key);
+  if (!snapshot) return;
+  const next = patch(snapshot);
+  if (!isSnapshot(next, key)) return;
+  writeCachedFinancialSnapshot(key, next);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(SNAPSHOT_CHANGE_EVENT, {
+      detail: { email: key, snapshot: next },
+    }));
   }
 }
 
@@ -169,6 +187,11 @@ export function useUserFinancialSnapshot(email: string) {
     const load = () => {
       if (active) void refresh();
     };
+    const onSnapshotChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ email?: string; snapshot?: UserFinancialSnapshot }>).detail;
+      if (!active || detail?.email !== key || !detail.snapshot || !isSnapshot(detail.snapshot, key)) return;
+      setState({ email: key, snapshot: detail.snapshot, loading: false, error: "" });
+    };
     const resetAndLoad = () => {
       if (!active) return;
       setState({ email: key, snapshot: null, loading: true, error: "" });
@@ -181,6 +204,7 @@ export function useUserFinancialSnapshot(email: string) {
     }, POLL_MS);
     window.addEventListener("focus", load);
     window.addEventListener("quantyra-auth-change", resetAndLoad);
+    window.addEventListener(SNAPSHOT_CHANGE_EVENT, onSnapshotChange);
     return () => {
       active = false;
       sequence.current++;
@@ -188,6 +212,7 @@ export function useUserFinancialSnapshot(email: string) {
       window.clearInterval(timer);
       window.removeEventListener("focus", load);
       window.removeEventListener("quantyra-auth-change", resetAndLoad);
+      window.removeEventListener(SNAPSHOT_CHANGE_EVENT, onSnapshotChange);
     };
   }, [key, refresh]);
 

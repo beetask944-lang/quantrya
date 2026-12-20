@@ -26,6 +26,7 @@ import { CryptoPanel } from "@/components/CryptoPanel";
 import { AdvancedTradingTerminal } from "@/components/AdvancedTradingTerminal";
 import { tradingViews, hasAdvancedBot } from "@/lib/trading-views";
 import { actOnInvestment } from "@/lib/investments.functions";
+import { patchCachedFinancialSnapshot } from "@/lib/user-financials";
 import { hasSufficientFunds } from "@/lib/funds-policy";
 import { getCloudToken } from "@/lib/demo-auth";
 import { useServerFn } from "@tanstack/react-start";
@@ -199,7 +200,24 @@ export function TradePanel({ balance, onPlaced, email = "", onCredit, initialCon
     if (!isSpot) {
       setPlacing(true);
       try {
-        await withTimeout(investmentAction({ data: { token: getCloudToken() ?? "", id: pos.id, action: "submit", position: pos } }));
+        const result = await withTimeout(investmentAction({ data: { token: getCloudToken() ?? "", id: pos.id, action: "submit", position: pos } }));
+        if (result.result) {
+          patchCachedFinancialSnapshot(email, snapshot => ({
+            ...snapshot,
+            balance: Math.max(0, snapshot.balance - a),
+            investments: [{
+              id: pos.id,
+              email,
+              data: pos,
+              status: "pending",
+              opened_at: pos.openedAt ?? new Date().toISOString(),
+              ends_at: null,
+              collected: 0,
+              profit_adjustment: 0,
+              close_status: null,
+            }, ...snapshot.investments.filter(row => row.id !== pos.id)],
+          }));
+        }
         setPlacing(false);
         succeed("Pending");
         void refreshBalance(email);

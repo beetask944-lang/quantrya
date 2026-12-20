@@ -55,8 +55,11 @@ export default defineConfig({
   build: {
     minify: "esbuild",
     cssMinify: "esbuild",
+    cssCodeSplit: true,
+    modulePreload: { polyfill: false },
     sourcemap: false,
     target: "es2022",
+    chunkSizeWarningLimit: 1000,
     reportCompressedSize: false,
     rollupOptions: {
       output: {
@@ -64,6 +67,8 @@ export default defineConfig({
           if (id.includes("node_modules/lucide-react")) return "vendor-icons";
           if (id.includes("node_modules/recharts") || id.includes("node_modules/d3")) return "vendor-charts";
           if (id.includes("node_modules/@supabase")) return "vendor-supabase";
+          if (id.includes("node_modules/@tanstack/react-router")) return "vendor-router";
+          if (id.includes("node_modules/@tanstack/react-query")) return "vendor-query";
           if (id.includes("node_modules/@tanstack")) return "vendor-tanstack";
           if (id.includes("node_modules/react-dom") || id.includes("node_modules/react/")) return "vendor-react";
           if (id.includes("node_modules")) return "vendor-other";
